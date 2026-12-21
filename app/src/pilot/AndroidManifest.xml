@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:networkSecurityConfig="@xml/pilot_network" android:label="AnaShot Pilot"
+        xmlns:tools="http://schemas.android.com/tools" tools:replace="android:label" />
+</manifest>

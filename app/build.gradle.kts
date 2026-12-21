@@ -1,0 +1,70 @@
+plugins {
+    id("com.android.application")
+    kotlin("android")
+}
+
+val pilotKey = rootProject.file(".local/pilot.pub")
+val productionKey = providers.gradleProperty("catalogPublicKey").orNull.orEmpty()
+fun publicKeyLiteral(key: String): String {
+    require(key.matches(Regex("[A-Za-z0-9+/=]*")))
+    return "\"$key\""
+}
+
+android {
+    namespace = "app.anashot"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "app.anashot"
+        minSdk = 24
+        targetSdk = 35
+        versionCode = 4
+        versionName = "0.4.0"
+        buildConfigField("String", "CATALOG", "\"https://github.com/Bmak7/AnaShot-Providers/releases/latest/download/providers.json\"")
+        buildConfigField("String", "PUBLIC_KEY", publicKeyLiteral(productionKey))
+        buildConfigField("boolean", "PILOT", "false")
+    }
+    buildFeatures {
+        buildConfig = true
+        compose = true
+    }
+    composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
+    sourceSets.getByName("debug").assets.srcDir("src/pilot/assets")
+    buildTypes {
+        create("pilot") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".pilot"
+            buildConfigField("String", "CATALOG", "\"http://127.0.0.1:18731/providers.json\"")
+            buildConfigField("String", "PUBLIC_KEY", publicKeyLiteral(if (pilotKey.exists()) pilotKey.readText().trim() else ""))
+            buildConfigField("boolean", "PILOT", "true")
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    doFirst { require(productionKey.isNotBlank()) { "Provide -PcatalogPublicKey=<base64 DER public key>" } }
+}
+tasks.matching { it.name == "prePilotBuild" }.configureEach {
+    doFirst { require(pilotKey.exists()) { "Run python3 tools/pilot.py key first" } }
+}
+dependencies {
+    implementation("androidx.activity:activity-compose:1.9.1")
+    implementation("androidx.compose.ui:ui:1.7.8")
+    implementation("androidx.compose.foundation:foundation:1.7.8")
+    implementation("androidx.compose.material3:material3:1.3.1")
+    implementation("androidx.compose.material:material-icons-core:1.7.8")
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.5.1")
+    implementation("androidx.media3:media3-datasource-okhttp:1.5.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    testImplementation("junit:junit:4.13.2")
+    implementation("androidx.media3:media3-ui:1.5.1")
+    implementation(project(":provider-api"))
+    implementation("androidx.work:work-runtime:2.9.0")
+}

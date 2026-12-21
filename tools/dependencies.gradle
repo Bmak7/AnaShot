@@ -1,0 +1,11 @@
+allprojects {
+    if (it.name == 'app') tasks.register("resolvedPilot") {
+        doLast {
+            configurations.pilotRuntimeClasspath.incoming.resolutionResult.allComponents.each {
+                if (it.id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier) {
+                    println("ARTIFACT " + it.id)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,95 @@
+package app.anashot
+
+import app.anashot.api.*
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class PlaybackQueueTest {
+    private fun handle(name: String) = Broadcast(Installed(
+        Entry(name, name, 1, 1, 24, "", "", "", false),
+        object : MatchProvider {
+            override val id = name
+            override val version = 1
+            override fun selfTest() = Unit
+            override fun listMatches(windowUtc: WindowUtc) = emptyList<Match>()
+            override fun resolve(eventRef: String) = emptyList<Stream>()
+        }
+    ), "$name-ref")
+    private val a = handle("a")
+    private val b = handle("b")
+    private val live = Stream("https://example.org/primary.m3u8", Format.HLS, "720p", "English")
+    private val other = Stream("https://example.org/spare.mpd", Format.DASH, "540p", "Arabic")
+    private var clock = 1_000L
+    private val queue = PlaybackQueue(listOf(b, a), a, Variant(null, null)) { clock }
+
+    @Test fun expiredDescriptorRefreshesOnceThenFallsBack() = runBlocking {
+        val calls = mutableListOf<Broadcast>()
+        val choice = queue.next(null) {
+            calls += it
+            if (it == a) listOf(live.copy(expiresUtc = clock)) else listOf(other)
+        }
+        assertEquals(listOf(a, a, b), calls)
+        assertEquals(other, choice?.stream)
+        assertNull(queue.next(Failure.UNPLAYABLE) { error("Loop") })
+    }
+
+    @Test fun refreshedHeadersWinEvenAtSameUrl() = runBlocking {
+        val updated = live.copy(headers = mapOf("X-Test" to "new"))
+        queue.next(null) { listOf(live, other) }
+        assertEquals(updated, queue.next(Failure.EXPIRED) { listOf(updated) }?.stream)
+        assertEquals(other, queue.next(Failure.EXPIRED) { error("second renewal") }?.stream)
+        assertEquals(b, queue.next(Failure.UNPLAYABLE) { listOf(live) }?.broadcast)
+    }
+
+    @Test fun retryChecksClockAndSkipsStaleSource() = runBlocking {
+        queue.next(null) { listOf(live.copy(expiresUtc = clock + 5)) }
+        clock += 10
+        assertEquals(other, queue.next(Failure.TEMPORARY) { listOf(other) }?.stream)
+    }
+
+    @Test fun retryAndLiveRecoveryAreBoundedUntilStable() = runBlocking {
+        queue.next(null) { listOf(live) }
+        assertEquals(a, queue.next(Failure.TEMPORARY) { error("unnecessary lookup") }?.broadcast)
+        assertEquals(a, queue.next(Failure.BEHIND_LIVE) { error("unnecessary lookup") }?.broadcast)
+        queue.stablePlayback()
+        assertEquals(a, queue.next(Failure.TEMPORARY) { error("unnecessary lookup") }?.broadcast)
+        assertEquals(b, queue.next(Failure.TEMPORARY) { listOf(other) }?.broadcast)
+    }
+
+    @Test fun preferencesNeverSelectAnExpiredStream() = runBlocking {
+        val plan = PlaybackQueue(listOf(a), a, other.variant) { clock }
+        val choice = plan.next(null) { listOf(live, other, other.copy(expiresUtc = 1)) }
+        assertEquals(other, choice?.stream)
+        assertEquals(setOf(other.variant, live.variant), choice?.variants?.toSet())
+        assertEquals(live, plan.next(Failure.UNPLAYABLE) { error("unnecessary lookup") }?.stream)
+    }
+
+    @Test fun manyBrokenVariantsCannotPlayForever() = runBlocking {
+        val urls = List(30) { live.copy(url = "https://example.org/$it.m3u8") }
+        repeat(6) { assertNotNull(queue.next(Failure.UNPLAYABLE) { urls }) }
+        assertNull(queue.next(Failure.UNPLAYABLE) { urls })
+    }
+
+    @Test fun emptyOrFailedProviderDoesNotHideBackup() = runBlocking {
+        val choice = queue.next(null) { if (it == a) emptyList() else listOf(live) }
+        assertEquals(b, choice?.broadcast)
+        assertNull(queue.next(Failure.UNPLAYABLE) { error("must stop") })
+    }
+
+    @Test fun classifyPlaybackErrors() {
+        for (status in listOf(401, 403, 410)) assertEquals(Failure.EXPIRED, classifyFailure(status, false, true))
+        for (status in listOf(null, 408, 429, 503)) assertEquals(Failure.TEMPORARY, classifyFailure(status, false, true))
+        assertEquals(Failure.UNPLAYABLE, classifyFailure(404, false, true))
+        assertEquals(Failure.UNPLAYABLE, classifyFailure(null, false, false))
+        assertEquals(Failure.BEHIND_LIVE, classifyFailure(null, true, true))
+    }
+
+    @Test fun skipStaysInSeekWindow() {
+        val window = SeekWindow(5_000, 12_000, true)
+        assertEquals(0L, window.shift(-10_000))
+        assertEquals(12_000L, window.shift(10_000))
+        assertEquals(7_000L, window.behind)
+        assertFalse(SeekWindow().enabled)
+    }
+}

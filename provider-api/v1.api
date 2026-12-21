@@ -1,0 +1,103 @@
+public final class app.anashot.api.Format extends java.lang.Enum<app.anashot.api.Format> {
+  public static final app.anashot.api.Format HLS;
+  public static final app.anashot.api.Format DASH;
+  public static app.anashot.api.Format[] values();
+  public static app.anashot.api.Format valueOf(java.lang.String);
+  public static kotlin.enums.EnumEntries<app.anashot.api.Format> getEntries();
+}
+public final class app.anashot.api.Match {
+  public app.anashot.api.Match(java.lang.String, app.anashot.api.Team, app.anashot.api.Team, java.lang.String, java.lang.Long, java.lang.Long, app.anashot.api.Status, java.lang.Integer, java.lang.String);
+  public app.anashot.api.Match(java.lang.String, app.anashot.api.Team, app.anashot.api.Team, java.lang.String, java.lang.Long, java.lang.Long, app.anashot.api.Status, java.lang.Integer, java.lang.String, int, kotlin.jvm.internal.DefaultConstructorMarker);
+  public final java.lang.String getEventRef();
+  public final app.anashot.api.Team getHome();
+  public final app.anashot.api.Team getAway();
+  public final java.lang.String getCompetition();
+  public final java.lang.Long getKickoffUtc();
+  public final java.lang.Long getEndUtc();
+  public final app.anashot.api.Status getStatus();
+  public final java.lang.Integer getMinute();
+  public final java.lang.String getFixtureId();
+  public final java.lang.String component1();
+  public final app.anashot.api.Team component2();
+  public final app.anashot.api.Team component3();
+  public final java.lang.String component4();
+  public final java.lang.Long component5();
+  public final java.lang.Long component6();
+  public final app.anashot.api.Status component7();
+  public final java.lang.Integer component8();
+  public final java.lang.String component9();
+  public final app.anashot.api.Match copy(java.lang.String, app.anashot.api.Team, app.anashot.api.Team, java.lang.String, java.lang.Long, java.lang.Long, app.anashot.api.Status, java.lang.Integer, java.lang.String);
+  public static app.anashot.api.Match copy$default(app.anashot.api.Match, java.lang.String, app.anashot.api.Team, app.anashot.api.Team, java.lang.String, java.lang.Long, java.lang.Long, app.anashot.api.Status, java.lang.Integer, java.lang.String, int, java.lang.Object);
+  public java.lang.String toString();
+  public int hashCode();
+  public boolean equals(java.lang.Object);
+}
+public interface app.anashot.api.MatchProvider {
+  public abstract java.lang.String getId();
+  public abstract int getVersion();
+  public abstract void selfTest();
+  public abstract java.util.List<app.anashot.api.Match> listMatches(app.anashot.api.WindowUtc);
+  public abstract java.util.List<app.anashot.api.Stream> resolve(java.lang.String);
+}
+public final class app.anashot.api.MatchProviderKt {
+  public static final int PROVIDER_API = 1;
+}
+public final class app.anashot.api.Status extends java.lang.Enum<app.anashot.api.Status> {
+  public static final app.anashot.api.Status SCHEDULED;
+  public static final app.anashot.api.Status LIVE;
+  public static final app.anashot.api.Status BREAK;
+  public static final app.anashot.api.Status FINISHED;
+  public static final app.anashot.api.Status POSTPONED;
+  public static final app.anashot.api.Status UNKNOWN;
+  public static app.anashot.api.Status[] values();
+  public static app.anashot.api.Status valueOf(java.lang.String);
+  public static kotlin.enums.EnumEntries<app.anashot.api.Status> getEntries();
+}
+public final class app.anashot.api.Stream {
+  public app.anashot.api.Stream(java.lang.String, app.anashot.api.Format, java.lang.String, java.lang.String, java.util.Map<java.lang.String, java.lang.String>, java.lang.Long);
+  public app.anashot.api.Stream(java.lang.String, app.anashot.api.Format, java.lang.String, java.lang.String, java.util.Map, java.lang.Long, int, kotlin.jvm.internal.DefaultConstructorMarker);
+  public final java.lang.String getUrl();
+  public final app.anashot.api.Format getFormat();
+  public final java.lang.String getQuality();
+  public final java.lang.String getCommentary();
+  public final java.util.Map<java.lang.String, java.lang.String> getHeaders();
+  public final java.lang.Long getExpiresUtc();
+  public java.lang.String toString();
+  public final java.lang.String component1();
+  public final app.anashot.api.Format component2();
+  public final java.lang.String component3();
+  public final java.lang.String component4();
+  public final java.util.Map<java.lang.String, java.lang.String> component5();
+  public final java.lang.Long component6();
+  public final app.anashot.api.Stream copy(java.lang.String, app.anashot.api.Format, java.lang.String, java.lang.String, java.util.Map<java.lang.String, java.lang.String>, java.lang.Long);
+  public static app.anashot.api.Stream copy$default(app.anashot.api.Stream, java.lang.String, app.anashot.api.Format, java.lang.String, java.lang.String, java.util.Map, java.lang.Long, int, java.lang.Object);
+  public int hashCode();
+  public boolean equals(java.lang.Object);
+}
+public final class app.anashot.api.Team {
+  public app.anashot.api.Team(java.lang.String, java.lang.String, java.lang.Integer);
+  public app.anashot.api.Team(java.lang.String, java.lang.String, java.lang.Integer, int, kotlin.jvm.internal.DefaultConstructorMarker);
+  public final java.lang.String getName();
+  public final java.lang.String getBadgeUrl();
+  public final java.lang.Integer getGoals();
+  public final java.lang.String component1();
+  public final java.lang.String component2();
+  public final java.lang.Integer component3();
+  public final app.anashot.api.Team copy(java.lang.String, java.lang.String, java.lang.Integer);
+  public static app.anashot.api.Team copy$default(app.anashot.api.Team, java.lang.String, java.lang.String, java.lang.Integer, int, java.lang.Object);
+  public java.lang.String toString();
+  public int hashCode();
+  public boolean equals(java.lang.Object);
+}
+public final class app.anashot.api.WindowUtc {
+  public app.anashot.api.WindowUtc(long, long);
+  public final long getStart();
+  public final long getEnd();
+  public final long component1();
+  public final long component2();
+  public final app.anashot.api.WindowUtc copy(long, long);
+  public static app.anashot.api.WindowUtc copy$default(app.anashot.api.WindowUtc, long, long, int, java.lang.Object);
+  public java.lang.String toString();
+  public int hashCode();
+  public boolean equals(java.lang.Object);
+}

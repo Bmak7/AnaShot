@@ -1,0 +1,89 @@
+package app.anashot
+
+import app.anashot.api.Stream
+
+internal enum class Failure { EXPIRED, TEMPORARY, BEHIND_LIVE, UNPLAYABLE }
+
+internal fun classifyFailure(code: Int?, behindLive: Boolean, io: Boolean): Failure = when {
+    behindLive -> Failure.BEHIND_LIVE
+    code == 401 || code == 403 || code == 410 -> Failure.EXPIRED
+    code == 408 || code == 429 || code in 500..599 || (code == null && io) -> Failure.TEMPORARY
+    else -> Failure.UNPLAYABLE
+}
+
+internal data class Variant(val quality: String?, val commentary: String?)
+internal val Stream.variant get() = Variant(quality, commentary)
+internal data class Selection(val broadcast: Broadcast, val stream: Stream, val variants: List<Variant>)
+
+/**
+ * Owned by one explicit play request. Only handles from that match can be used.
+ * Never reset the budget just because a manifest loaded or a frame rendered.
+ */
+internal class PlaybackQueue(
+    sources: List<Broadcast>, preferred: Broadcast,
+    private val preference: Variant,
+    private val now: () -> Long = System::currentTimeMillis
+) {
+    private val remaining = (listOf(preferred) + sources).distinctBy { it.source.entry.id }.iterator()
+    private var current: Selection? = null
+    private var options = emptyList<Stream>()
+    private var renewed = false
+    private var reconnected = false
+    private var jumped = false
+    private var attempts = 0
+
+    fun stablePlayback() {
+        renewed = false
+        reconnected = false
+        jumped = false
+        attempts = 0
+    }
+
+    private fun Stream.expired() = (expiresUtc ?: Long.MAX_VALUE) <= now()
+
+    suspend fun next(failure: Failure?, resolve: suspend (Broadcast) -> List<Stream>): Selection? {
+        if (attempts >= 6) return null
+        val previous = current
+        if (previous != null) {
+            if (failure == Failure.EXPIRED || previous.stream.expired()) {
+                if (!renewed) {
+                    renewed = true
+                    // The refreshed URL may be identical with new headers. Preserve
+                    // other viable options when the refresh itself fails.
+                    options = resolve(previous.broadcast) + options
+                }
+            } else if (failure == Failure.TEMPORARY && !reconnected) {
+                reconnected = true
+                attempts++
+                return previous
+            } else if (failure == Failure.BEHIND_LIVE && !jumped) {
+                jumped = true
+                attempts++
+                return previous
+            }
+        }
+        var source = previous?.broadcast
+        while (true) {
+            val usable = options.filterNot { it.expired() }.distinctBy { it.url to it.headers }
+                .sortedWith(compareByDescending<Stream> { preference.commentary != null && it.commentary == preference.commentary }
+                    .thenByDescending { preference.quality != null && it.quality == preference.quality })
+            if (usable.isNotEmpty()) {
+                val variants = (usable.map { it.variant } +
+                    previous?.takeIf { it.broadcast == source }?.variants.orEmpty()).distinct()
+                options = usable.drop(1)
+                attempts++
+                return Selection(checkNotNull(source), usable.first(), variants).also { current = it }
+            }
+            if (source != null && options.isNotEmpty() && !renewed) {
+                renewed = true
+            } else {
+                if (!remaining.hasNext()) return null
+                source = remaining.next()
+                renewed = false
+                reconnected = false
+                jumped = false
+            }
+            options = resolve(source)
+        }
+    }
+}
