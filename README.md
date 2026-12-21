@@ -10,6 +10,7 @@ Install the same APK on Android 7.0 or newer. This prerelease uses the developme
 
 - **YacineTV & OS TV ready out of the box** — Both extensions ship in the bundled signed catalog (`catalog-3`) and automatically discover their active service endpoints, load live matches with scores, team badges, league logos, channels, and commentators, and aggregate matching fixtures across providers under one card.
 - **Channels tab** — Browse and search live TV and sports channels across providers, deduplicated across qualities and backed by multi-source fallback in the player.
+- **GENRAL TV extension** — Available through the latest signed provider catalog (`catalog-4`) without reinstalling AnaShot. Adds today's matches, live channels, category artwork and supported stream variants. Use **Settings → Check for updates**. See the [extension repository](https://github.com/Bmak7/AnaShot-Providers) for supported playback capabilities.
 - **Automatic signed updates** — Additional providers and parser/endpoint fixes are delivered independently from [AnaShot-Providers](https://github.com/Bmak7/AnaShot-Providers) without reinstalling the APK. You can also disable/enable providers or optionally set a custom HTTPS endpoint override in **Settings**.
 
 ## Automatic updates

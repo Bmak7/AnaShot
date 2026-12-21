@@ -339,7 +339,7 @@ internal fun MatchesScreen(
                             when {
                                 searchQuery.isNotBlank() -> tr("Try another team, league, or channel name.", "جرّب اسماً آخر للفريق أو البطولة.")
                                 allFailed -> tr("Check your connection and try again.", "تحقق من اتصالك وحاول مجدداً.")
-                                sources.isEmpty() -> tr("Enable YacineTV or OS TV in Settings.", "فعّل YacineTV أو OS TV من الإعدادات.")
+                                sources.isEmpty() -> tr("Enable a provider in Settings.", "فعّل أحد المصادر من الإعدادات.")
                                 else -> tr("Check the Channels tab or refresh later.", "تصفح تبويب القنوات أو حدّث لاحقاً.")
                             },
                             15,
