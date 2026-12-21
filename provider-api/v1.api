@@ -1,3 +1,27 @@
+public final class app.anashot.api.Channel {
+  public app.anashot.api.Channel(java.lang.String, java.lang.String, java.lang.String);
+  public app.anashot.api.Channel(java.lang.String, java.lang.String, java.lang.String, int, kotlin.jvm.internal.DefaultConstructorMarker);
+  public final java.lang.String getRef();
+  public final java.lang.String getName();
+  public final java.lang.String getGroup();
+  public final java.lang.String component1();
+  public final java.lang.String component2();
+  public final java.lang.String component3();
+  public final app.anashot.api.Channel copy(java.lang.String, java.lang.String, java.lang.String);
+  public static app.anashot.api.Channel copy$default(app.anashot.api.Channel, java.lang.String, java.lang.String, java.lang.String, int, java.lang.Object);
+  public java.lang.String toString();
+  public int hashCode();
+  public boolean equals(java.lang.Object);
+}
+public interface app.anashot.api.ChannelProvider extends app.anashot.api.MatchProvider {
+  public abstract java.util.List<app.anashot.api.Channel> listChannels();
+}
+public interface app.anashot.api.ChannelsOnly extends app.anashot.api.ChannelProvider {
+}
+public interface app.anashot.api.ConfigurableFeed extends app.anashot.api.MatchProvider {
+  public abstract boolean getConfigured();
+  public abstract app.anashot.api.MatchProvider withEndpoint(java.lang.String);
+}
 public final class app.anashot.api.Format extends java.lang.Enum<app.anashot.api.Format> {
   public static final app.anashot.api.Format HLS;
   public static final app.anashot.api.Format DASH;
@@ -41,6 +65,8 @@ public interface app.anashot.api.MatchProvider {
 }
 public final class app.anashot.api.MatchProviderKt {
   public static final int PROVIDER_API = 1;
+}
+public interface app.anashot.api.ScoresOnly extends app.anashot.api.MatchProvider {
 }
 public final class app.anashot.api.Status extends java.lang.Enum<app.anashot.api.Status> {
   public static final app.anashot.api.Status SCHEDULED;

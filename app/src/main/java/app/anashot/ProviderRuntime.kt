@@ -22,7 +22,7 @@ internal class ProviderRuntime private constructor(private val context: Context)
         }
     }
 
-    private val store = context.getSharedPreferences("registry-v1", Context.MODE_PRIVATE)
+    private val store = context.getSharedPreferences(if (BuildConfig.LAB) "registry-v1" else "registry-public-v1", Context.MODE_PRIVATE)
     private val directory = File(context.noBackupFilesDir, "providers").apply { mkdirs() }
     private val loaded = linkedMapOf<String, Installed>()
     private var restored = false
@@ -60,6 +60,10 @@ internal class ProviderRuntime private constructor(private val context: Context)
             }
         }
         restored = true
+        if (!BuildConfig.LAB && loaded.isEmpty() && store.getLong("revision", 0) == 0L) {
+            val bundled = context.assets.open("catalog/providers.json").bufferedReader().use { it.readText() }
+            install(bundled, bundled = true)
+        }
         return report("Saved providers")
     }
 
@@ -74,6 +78,11 @@ internal class ProviderRuntime private constructor(private val context: Context)
         } catch (_: Exception) {
             return report("Catalog unavailable", true)
         }
+        return install(envelope, bundled = false)
+    }
+
+    private fun install(envelope: String, bundled: Boolean): Report {
+        val now = System.currentTimeMillis()
         val catalog = try {
             Catalog.verify(envelope).also {
                 require(it.expires > System.currentTimeMillis())
@@ -109,7 +118,7 @@ internal class ProviderRuntime private constructor(private val context: Context)
                 store.getBoolean("bad:${item.digest}", false) -> problems.add("$id quarantined")
                 current == item -> continue
                 else -> try {
-                    stage(item)
+                    stage(item, bundled)
                     val candidate = open(item)
                     val next = store.edit()
                     if (current != null && current.digest != item.digest) {
@@ -126,14 +135,15 @@ internal class ProviderRuntime private constructor(private val context: Context)
         }
         val keep = loaded.values.flatMap { listOfNotNull(it.entry.digest, saved("backup", it.entry.id)?.digest) }
         directory.listFiles()?.filter { it.nameWithoutExtension !in keep }?.forEach { it.delete() }
-        if (!retry) store.edit().putLong("lastSuccess", now).apply()
+        if (!retry && !bundled) store.edit().putLong("lastSuccess", now).apply()
         return report(problems.joinToString(", ").ifEmpty { "Catalog ${catalog.revision} ready" }, retry)
     }
 
-    private fun stage(entry: Entry) {
+    private fun stage(entry: Entry, bundled: Boolean) {
         val target = file(entry)
         if (verified(entry)) return
-        val data = download(entry.url, MAX_MODULE)
+        val data = if (bundled) context.assets.open("catalog/${entry.id}.jar").use { it.readBytes() }
+            else download(entry.url, MAX_MODULE)
         require(data.sha256() == entry.digest)
         val temp = File.createTempFile("incoming", ".tmp", directory)
         try {

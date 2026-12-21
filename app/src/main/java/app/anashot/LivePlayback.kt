@@ -38,7 +38,7 @@ internal class LivePlayback(
                 Failure.UNPLAYABLE
             }
             currentCoroutineContext().ensureActive()
-            if (BuildConfig.PILOT) Log.i("AnaShotPlayer", "recover $issue")
+            if (BuildConfig.LAB) Log.i("AnaShotPlayer", "recover $issue")
             yield()
             player.stop()
             failure = issue
@@ -62,7 +62,7 @@ internal class LivePlayback(
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 stable?.cancel()
                 if (isPlaying) {
-                    if (BuildConfig.PILOT) {
+                    if (BuildConfig.LAB) {
                         val entry = choice.broadcast.source.entry
                         Log.i("AnaShotPlayer", "playing ${entry.id}@${entry.version}")
                     }

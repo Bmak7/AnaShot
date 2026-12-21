@@ -1,4 +1,4 @@
-"""Fault injection on a dedicated emulator. Resets the pilot and temporarily advances guest time."""
+"""Fault injection on a dedicated emulator. Resets the lab and temporarily advances guest time."""
 from functools import partial
 from http.server import ThreadingHTTPServer
 import re
@@ -57,7 +57,7 @@ def update():
     offset = int(adb("shell", "date", "+%s")) - int(time.time())
     try:
         publish(2, ["ArenaTwo", "Reserve"])
-        job = re.search(r"JOB #\S+/(\d+): \S+ app\.anashot\.pilot/androidx\.work",
+        job = re.search(r"JOB #\S+/(\d+): \S+ app\.anashot\.lab/androidx\.work",
                         adb("shell", "dumpsys", "jobscheduler"))
         assert job, "WorkManager job unavailable"
         adb("shell", "settings", "put", "global", "auto_time", "0")

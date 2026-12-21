@@ -20,7 +20,7 @@ def background_test():
         expect("Catalog 1 ready", "alpha@1", restart=True)
         adb("shell", "input", "keyevent", "KEYCODE_HOME")
         publish(2, ["AlphaTwo", "Bravo"])
-        job = re.search(r"JOB #\S+/(\d+): \S+ app\.anashot\.pilot/androidx\.work",
+        job = re.search(r"JOB #\S+/(\d+): \S+ app\.anashot\.lab/androidx\.work",
                         adb("shell", "dumpsys", "jobscheduler"))
         assert job, "No WorkManager job registered"
         # JobScheduler can trigger early, but WorkManager enforces the six-hour delay.

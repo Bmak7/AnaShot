@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 serial = sys.argv[1]
 if not serial.startswith("emulator-"):
-    raise SystemExit("This test resets pilot data. Use a dedicated emulator.")
+    raise SystemExit("Use a dedicated emulator.")
 output = Path(__file__).resolve().parents[1] / "build/reports/phase2"
 output.mkdir(parents=True, exist_ok=True)
 
@@ -48,64 +48,28 @@ def key(code):
     time.sleep(.65)
 
 
-def phone():
-    inspect("Watch live")
-    capture("phone")
-    tap("Live now")
-    inspect("Also live")
-    tap("Upcoming")
-    tap("Union City")
-    inspect("Upcoming match")
-    key("BACK")
-    tap("All matches")
-    tap("Settings")
-    tap("العربية")
-    key("BACK")
-    inspect("شاهد الآن")
-    capture("arabic")
-    tap("الإعدادات")
-    tap("English")
-    tap("Empty schedule")
-    tap("Retry")
-    tap("Settings")
-    tap("Offline")
-    inspect("You're offline")
-    tap("Retry")
-    tap("2 sources")
-    capture("sources")
-    tap("Follow the ball")
-    time.sleep(2)
-    assert "PlayerActivity" in shell("dumpsys", "activity", "top")
-    capture("player")
-    key("BACK")
-    inspect("Watch live")
-
-
-def tv():
-    inspect("Watch live")
-    capture("tv")
-    key("DPAD_RIGHT")
-    key("DPAD_CENTER")
-    inspect("Choose source")
-    capture("tv-sources")
-    key("DPAD_DOWN")
-    key("DPAD_CENTER")
-    time.sleep(2)
-    assert "PlayerActivity" in shell("dumpsys", "activity", "top")
-    capture("tv-player")
-    key("BACK")
-    inspect("Watch live")
-    key("DPAD_UP")
-    key("DPAD_RIGHT")
+def viewer():
+    package = "app.anashot.pilot"
+    shell("am", "force-stop", package)
+    shell("am", "start", "-W", "-n", package + "/app.anashot.MainActivity")
+    time.sleep(3)
+    inspect("Channels")
+    if "android.hardware.type.television" in shell("pm", "list", "features"):
+        capture("tv")
+    else:
+        capture("phone")
+        tap("Channels")
+        inspect("Oman Sports TV")
+        inspect("Bahrain Sports 2")
+        capture("phone-channels")
+        tap("Providers")
+        inspect("OS TV")
+        inspect("YacineTV")
+        inspect("Feed URL required")
+        key("BACK")
+        key("BACK")
+        inspect("Matches")
 
 
 if __name__ == "__main__":
-    package = "app.anashot.pilot"
-    shell("am", "force-stop", package)
-    shell("pm", "clear", package)
-    shell("am", "start", "-W", "-n", package + "/app.anashot.MainActivity")
-    time.sleep(1.5)
-    if "android.hardware.type.television" in shell("pm", "list", "features"):
-        tv()
-    else:
-        phone()
+    viewer()

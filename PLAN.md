@@ -4,9 +4,13 @@
 
 [View the proposed phone and TV design](DESIGN.png)
 
-## What the first release does
+## Scope update for 0.5
 
-- Open on **All matches** with live games first. Show today's upcoming kickoffs below, in device-local time. Hide finished games. If nothing is live, lead with the next match. Keep general TV channels, films, series, replays and downloads out of the app.
+The [viewer pilot](README.md) adds a **Channels** tab for sports broadcasts and lists scores-only fixtures when no video is available. The [extension repository](https://github.com/Bmak7/AnaShot-Providers) ships independent versions. Its YacineTV and OS TV modules require compatible feeds. The sections below describe the original milestones.
+
+## Original release goals
+
+- Open on **All matches** with live games first. Show today's upcoming kickoffs below, in device-local time. Hide finished games. If nothing is live, lead with the next match. Keep films, series, replays and downloads out of the app.
 - Group broadcasts under the same match. Show the teams, badges, competition, live status, kickoff, score, minute and commentary language only when reported reliably. Keep score changes out of match IDs.
 - Tap a card or press OK to play the preferred working source. Let viewers switch provider, commentary or quality inside the player. Remember explicit preferences. Return to the same match and scroll position on Back.
 - Ship a default provider catalog. New supported providers appear automatically. Users can disable or reorder providers and check update status in Settings. A disabled provider stays disabled through an update.

@@ -36,7 +36,6 @@ import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.ui.PlayerView
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
@@ -56,7 +55,6 @@ class PlayerActivity : ComponentActivity() {
     private var resolution: Job? = null
     private lateinit var game: Fixture
     private var engine by mutableStateOf<ExoPlayer?>(null)
-    private var camera by mutableStateOf(Camera.WIDE)
     private var buffering by mutableStateOf(true)
     private var playing by mutableStateOf(true)
     private var failed by mutableStateOf(false)
@@ -79,9 +77,6 @@ class PlayerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val event = intent.getStringExtra("event")
         val snapshot = pending?.takeIf { it.key == event }
-            ?: if (BuildConfig.PILOT || BuildConfig.DEBUG) {
-                demoFixtures(System.currentTimeMillis()).firstOrNull { it.key == event && it.live }
-            } else null
         if (snapshot == null) {
             finish()
             return
@@ -90,9 +85,6 @@ class PlayerActivity : ComponentActivity() {
         val preferred = savedInstanceState?.getString("provider") ?: intent.getStringExtra("provider")
             ?: preferences.getString("provider", null)
         broadcast = game.broadcasts.find { it.source.entry.id == preferred } ?: game.broadcasts.firstOrNull()
-        val selected = savedInstanceState?.getString("camera") ?: intent.getStringExtra("camera")
-            ?: preferences.getString("camera", null)
-        camera = Camera.entries.find { it.name == selected } ?: Camera.WIDE
         resize = preferences.getInt("resize", 0)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -105,7 +97,6 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("provider", broadcast?.source?.entry?.id)
-        outState.putString("camera", camera.name)
         super.onSaveInstanceState(outState)
     }
 
@@ -150,7 +141,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun startStream() {
-        val selected = broadcast ?: return tune(camera)
+        val selected = broadcast ?: return showFailure()
         val player = engine ?: return
         resolution?.cancel()
         player.stop()
@@ -180,20 +171,6 @@ class PlayerActivity : ComponentActivity() {
                 buffering = true
             }).run()
             showFailure()
-        }
-    }
-
-    private fun tune(next: Camera) {
-        camera = next
-        failed = false
-        buffering = true
-        interaction++
-        val source = HlsMediaSource.Factory(androidx.media3.datasource.DataSource.Factory { DemoSource(assets, next) })
-            .createMediaSource(MediaItem.fromUri("demo://local/${next.asset}/live.m3u8"))
-        engine?.apply {
-            setMediaSource(source)
-            prepare()
-            play()
         }
     }
 
@@ -347,7 +324,7 @@ class PlayerActivity : ComponentActivity() {
                         }
                         Column(Modifier.weight(1f)) {
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                Label(game.home(ar) + "   " + game.score(ar) + "   " + game.away(ar),
+                                Label(game.channel ?: (game.home(ar) + "   " + game.score(ar) + "   " + game.away(ar)),
                                     if (tv) 22 else 18, White, FontWeight.Bold)
                             }
                             Label(game.league(ar), 14, White.copy(.8f))
@@ -374,7 +351,7 @@ class PlayerActivity : ComponentActivity() {
                             .background(Navy.copy(alpha=.92f), Pill).padding(horizontal=14.dp, vertical=6.dp))
                     val description = broadcast?.let {
                         listOfNotNull(it.source.entry.name, selectedStream?.stream?.commentary).joinToString("  ·  ")
-                    } ?: (tr("Demo  ·  ", "تجريبي  ·  ") + camera.title())
+                    }.orEmpty()
                     val quality = if (videoHeight > 0) "${videoHeight}p"
                         else selectedStream?.stream?.quality?.take(8) ?: tr("Auto", "تلقائي")
                     Box(Modifier.align(Alignment.BottomCenter)) {
@@ -396,9 +373,6 @@ class PlayerActivity : ComponentActivity() {
                 choosing = false
                 broadcast = it
                 startStream()
-            } else if (choosing) CameraPanel(camera, { choosing = false }) {
-                choosing = false
-                tune(it)
             }
         }
     }

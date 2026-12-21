@@ -1,9 +1,20 @@
-"""Playback controls on a dedicated English-language pilot emulator."""
+"""Playback controls on a dedicated English-language lab emulator."""
 import re
 import time
 import test_ui as ui
 from pilot import ROOT
-from test_updates import APP, adb
+from test_updates import APP, PORT, adb
+from pilot import publish
+from sample_feed import server
+import atexit
+import threading
+
+publish(1, ["Oscar", "Yacine"])
+local = server()
+threading.Thread(target=local.serve_forever, daemon=True).start()
+adb("reverse", PORT, PORT)
+atexit.register(adb, "reverse", "--remove", PORT)
+atexit.register(local.shutdown)
 
 tv = "android.hardware.type.television" in ui.shell("pm", "list", "features")
 device = "tv" if tv else "phone"
@@ -54,7 +65,7 @@ if tv:
     ui.key("DPAD_DOWN")
     ui.key("DPAD_CENTER")
 else:
-    ui.tap("Follow the ball")
+    ui.tap("YacineTV")
 time.sleep(2)
 ui.capture(device + "-switched")
 ui.key("BACK")

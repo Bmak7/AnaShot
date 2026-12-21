@@ -123,6 +123,6 @@ internal fun aggregate(results: List<Listing>, window: WindowUtc, now: Long): Li
             competition = best.competition ?: group.firstNotNullOfOrNull { it.match.competition })
         fun mark(team: Team) = 2 + (normalized(team.name).hashCode() and 0xffff) % 30
         Fixture(m, mark(m.home), mark(m.away), m.home.name, m.away.name, m.competition.orEmpty(),
-            options.map { Broadcast(it.source, it.match.eventRef) })
+            options.filterNot { it.source.provider is ScoresOnly }.map { Broadcast(it.source, it.match.eventRef) })
     }
 }

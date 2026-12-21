@@ -20,7 +20,7 @@ import java.io.IOException
 
 private val client = OkHttpClient.Builder().followSslRedirects(false).build()
 private fun HttpUrl.allowed() = username.isEmpty() && password.isEmpty() &&
-    (isHttps || (BuildConfig.PILOT && host == "127.0.0.1" && port == 18731))
+    (isHttps || (BuildConfig.LAB && host == "127.0.0.1" && port == 18731))
 
 // Add headers at the network layer, after redirects. Each playlist, segment and key
 // request must independently match the original stream origin.

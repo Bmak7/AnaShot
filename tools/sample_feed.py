@@ -7,7 +7,7 @@ import time
 
 from pilot import ROOT, FEED, URL, publish
 
-ASSETS = ROOT / "app/src/pilot/assets/match"
+ASSETS = ROOT / "app/src/lab/assets/match"
 KICKOFF = int(time.time()) - 600
 HOME, AWAY = {"name": "Atlas FC"}, {"name": "Harbour"}
 dash = {}
@@ -51,7 +51,11 @@ class LocalFeed(SimpleHTTPRequestHandler):
                      start_time=KICKOFF, end_time=KICKOFF+7200),
                 dict(id=2, team_1=AWAY, team_2=HOME, is_hide=1, status="live")
             ]))
-        if path == "/yacine/event/2863227706":
+        if path == "/yacine/categories":
+            return self.send(dict(data=[dict(id=1, name="Sport")]))
+        if path == "/yacine/categories/1/channels":
+            return self.send(dict(data=[dict(id=3, title="Test Sport")]))
+        if path in ("/yacine/event/2863227706", "/yacine/channel/3"):
             return self.send(dict(links=[dict(name="540p", **self.stream("close"))]))
         if path == "/oscar/v2/home.php?app_version=18":
             row = dict(id=7, home_team=HOME, away_team=AWAY, channel_name="Arena",

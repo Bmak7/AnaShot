@@ -1,4 +1,4 @@
-"""Exercise the installed pilot APK on a dedicated emulator via a loopback-only HTTP feed."""
+"""Exercise the installed lab APK on a dedicated emulator via a loopback-only HTTP feed."""
 from functools import partial
 import hashlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -11,9 +11,9 @@ from pilot import ROOT, FEED, publish
 
 SERIAL = sys.argv[1]
 if not SERIAL.startswith("emulator-"):
-    raise SystemExit("Use a dedicated emulator. This test resets only app.anashot.pilot.")
-APP = "app.anashot.pilot"
-APK = ROOT / "app/build/outputs/apk/pilot/app-pilot.apk"
+    raise SystemExit("Use a dedicated emulator. This test resets only app.anashot.lab.")
+APP = "app.anashot.lab"
+APK = ROOT / "app/build/outputs/apk/lab/app-lab.apk"
 PORT = "tcp:18731"
 
 

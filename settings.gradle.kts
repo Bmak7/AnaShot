@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "AnaShot"
-include(":app", ":provider-api", ":fixtures", ":providers")
+include(":app", ":provider-api", ":fixtures")

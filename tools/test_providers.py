@@ -1,4 +1,4 @@
-"""Signed, independent match providers over loopback. Resets only the pilot on a test emulator."""
+"""Signed, independent match providers over loopback. Resets only the lab on a test emulator."""
 from pathlib import Path
 import re
 import shutil
@@ -79,16 +79,20 @@ def run():
     ui.key("BACK")
     ui.inspect("2 sources")
     if not tv:
+        ui.tap("Channels")
+        ui.inspect("Test Sport")
+        ui.inspect("ARENA")
+        ui.key("BACK")
         ui.tap("Settings")
-        ui.tap("OS TV  ·  On")
-        ui.inspect("OS TV  ·  Off")
+        ui.tap("On")
+        ui.inspect("Off")
         ui.key("BACK")
         ui.inspect("1 source")
         adb("shell", "am", "force-stop", APP)
         adb("shell", "am", "start", "-W", "-n", APP + "/app.anashot.MainActivity")
         ui.inspect("1 source")
         ui.tap("Settings")
-        ui.tap("OS TV  ·  Off")
+        ui.tap("Off")
         ui.key("BACK")
         ui.inspect("2 sources")
         if shutil.which("ffmpeg"):

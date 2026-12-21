@@ -72,7 +72,7 @@ internal const val MAX_CATALOG = 256 * 1024
 internal fun download(location: String, limit: Int): ByteArray {
     val url = URL(location)
     require(url.userInfo == null)
-    if (BuildConfig.PILOT) {
+    if (BuildConfig.LAB) {
         require(url.protocol == "http" && url.host == "127.0.0.1" && url.port == 18731)
     } else {
         require(url.protocol == "https" && url.host == "github.com" &&
@@ -83,10 +83,10 @@ internal fun download(location: String, limit: Int): ByteArray {
         connection.connectTimeout = 10_000
         connection.readTimeout = 15_000
         connection.useCaches = false
-        connection.instanceFollowRedirects = !BuildConfig.PILOT
+        connection.instanceFollowRedirects = !BuildConfig.LAB
         connection.setRequestProperty("Accept-Encoding", "identity")
         check(connection.responseCode == 200)
-        require(BuildConfig.PILOT || connection.url.protocol == "https")
+        require(BuildConfig.LAB || connection.url.protocol == "https")
         require(connection.contentLength <= limit)
         return connection.inputStream.use { input ->
             val bytes = java.io.ByteArrayOutputStream()

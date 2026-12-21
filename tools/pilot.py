@@ -36,7 +36,10 @@ def package(adapters=False):
     classes = ROOT / "fixtures/build/classes/kotlin/main/fixtures"
     FEED.mkdir(parents=True, exist_ok=True)
     if adapters:
-        classes = ROOT / "providers/build/classes/kotlin/main/adapters"
+        repo = Path(os.environ.get("ANASHOT_EXTENSIONS", ROOT.parent / "AnaShot-Providers")).resolve()
+        subprocess.run([repo / "gradlew", ":providers:test", "-PyacineBase=" + URL + "/yacine",
+                        "-PoscarBase=" + URL + "/oscar"], cwd=repo, check=True)
+        classes = repo / "providers/build/classes/kotlin/main/adapters"
     for sample in (ADAPTERS if adapters else SAMPLES | PLAYBACK):
         parts = ["Feed", "FeedKt", sample] if adapters else ["Stadium" if sample in PLAYBACK else "Sample", sample]
         files = [file for file in classes.glob("*.class") if file.stem.split("$")[0] in parts]

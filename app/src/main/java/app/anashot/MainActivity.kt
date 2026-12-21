@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        val diagnostics = BuildConfig.PILOT && intent.getBooleanExtra("diagnostics", false)
+        val diagnostics = BuildConfig.LAB && intent.getBooleanExtra("diagnostics", false)
         setContent {
             var useArabic by rememberSaveable { mutableStateOf(arabic) }
             ShotTheme(television, useArabic) {
@@ -113,7 +113,7 @@ class MainActivity : ComponentActivity() {
                 if (!isDestroyed) {
                     busy = false
                     report = result
-                    if (BuildConfig.PILOT) {
+                    if (BuildConfig.LAB) {
                         val ids = result.installed.joinToString(",") { "${it.entry.id}@${it.entry.version}" }
                         Log.i("AnaShotPilot", "${result.message} | [$ids]")
                     }

@@ -1,10 +1,10 @@
-"""Rebuild the pilot-only HLS segments. Requires pycairo and ffmpeg with libx264."""
+"""Rebuild the lab-only HLS segments. Requires pycairo and ffmpeg with libx264."""
 from math import cos, sin, pi
 from pathlib import Path
 import subprocess
 import cairo
 
-OUT = Path(__file__).resolve().parents[1] / "app/src/pilot/assets/match"
+OUT = Path(__file__).resolve().parents[1] / "app/src/lab/assets/match"
 OUT.mkdir(parents=True, exist_ok=True)
 FPS, SECONDS = 24, 16
 players = [(77,270), (240,114), (206,230), (228,340), (236,438), (376,176),

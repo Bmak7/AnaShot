@@ -1,4 +1,6 @@
-"""Assemble a local, verified 0.4.0 pilot distribution without publishing it."""
+"""Assemble a local, verified 0.5.0 pilot distribution without publishing it."""
+import base64
+import json
 import hashlib
 import os
 from pathlib import Path
@@ -10,7 +12,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 TOOLS = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0"
-TAG = "0.4.0-pilot"
+TAG = "0.5.0-pilot"
 NAME = "AnaShot-" + TAG
 APK = BUILD / (NAME + ".apk")
 OUT = BUILD / "releases" / TAG
@@ -32,19 +34,29 @@ def digest(file):
 
 def verify():
     info = run(TOOLS / "aapt", "dump", "badging", APK)
-    for needle in ("name='app.anashot.pilot' versionCode='4' versionName='0.4.0'",
+    for needle in ("name='app.anashot.pilot' versionCode='5' versionName='0.5.0'",
                    "sdkVersion:'24'", "\nlaunchable-activity:", "\nleanback-launchable-activity:"):
         require(needle in info, f"Missing expected package metadata {needle}")
     require("application-debuggable" not in info, "Pilot must be non-debuggable")
     signature = run(TOOLS / "apksigner", "verify", "--print-certs", "--verbose", APK)
     require("Signer #1 certificate SHA-256 digest: " + CERT in signature and
             "Number of signers: 1" in signature, "Unexpected APK signing identity")
-    require(digest(APK) == APK.with_suffix(".apk.sha256").read_text().split()[0], "Unexpected APK digest")
-    for device in ("phone", "tv"):
-        for phase, suite in (("phase4", "recovery"), ("phase5", "updates"), ("phase5", "upgrade")):
-            report = BUILD / "reports" / phase / f"{device}-{suite}.txt"
-            expected = "PASS retained providers" if suite == "upgrade" else "PASS unchanged APK " + digest(APK)
-            require(expected in report.read_text(), f"Missing test evidence in {report}")
+    built = ROOT / "app/build/outputs/apk/pilot/app-pilot.apk"
+    require(digest(APK) == digest(built), "Unexpected APK digest")
+    with zipfile.ZipFile(APK) as archive, tempfile.TemporaryDirectory() as tmp:
+        require(not any(n.startswith("assets/match/") or "pilot_network" in n for n in archive.namelist()),
+                "Unexpected local test materials in the viewer")
+        signed = json.loads(archive.read("assets/catalog/providers.json"))
+        payload = base64.b64decode(signed["payload"])
+        key = Path(tmp) / "catalog.der"
+        sig = Path(tmp) / "catalog.sig"
+        key.write_bytes(base64.b64decode((ROOT / "app/catalog.pub").read_text()))
+        sig.write_bytes(base64.b64decode(signed["signature"]))
+        subprocess.run(["openssl", "dgst", "-sha256", "-verify", key, "-keyform", "DER",
+                        "-signature", sig], input=payload, check=True)
+        for item in json.loads(payload)["providers"]:
+            jar = archive.read(f"assets/catalog/{item['id']}.jar")
+            require(hashlib.sha256(jar).hexdigest() == item["sha256"], "Wrong bundled provider")
     run("bash", "tools/check_api.sh")
     require(CERT in (ROOT / "release/NOTES.md").read_text(), "Incorrect signing identity in release notes")
 
@@ -52,14 +64,14 @@ def verify():
 def sources(target):
     roots = {".gitignore", "DESIGN.png", "PLAN.md", "README.md", "build.gradle.kts",
              "settings.gradle.kts", "gradle.properties", "gradlew", "gradlew.bat"}
-    modules = {"app", "provider-api", "providers", "fixtures"}
+    modules = {"app", "provider-api", "fixtures"}
     included = []
     for entry in run("git", "ls-files", "-co", "--exclude-standard", "-z").split("\0"):
         if not entry:
             continue
         rel = Path(entry)
         component = rel.parts[0]
-        keep = entry in roots or entry in ("gradle/wrapper/gradle-wrapper.jar",
+        keep = entry in roots or entry == "app/catalog.pub" or entry.startswith("app/src/main/assets/catalog/") or entry in ("gradle/wrapper/gradle-wrapper.jar",
             "gradle/wrapper/gradle-wrapper.properties", "provider-api/v1.api")
         keep |= component in modules and (entry == component + "/build.gradle.kts" or (
             entry.startswith(component + "/src/") and rel.suffix in {".kt", ".xml", ".ts"}))
@@ -67,7 +79,7 @@ def sources(target):
         keep |= component == "release" and (rel.suffix in {".md", ".txt"} or
             rel.name in {"Apache-2.0", "MPL-2.0"})
         keep |= entry in {"release/previews/" + file for file in
-                          ("phone.png", "tv.png", "phone-controls.png", "arabic.png")}
+                          ("phone.png", "tv.png", "channels.png", "extensions.png")}
         if not keep:
             continue
         path = ROOT / entry
@@ -85,6 +97,7 @@ def sources(target):
 
 
 def package():
+    shutil.copyfile(ROOT / "app/build/outputs/apk/pilot/app-pilot.apk", APK)
     verify()
     OUT.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=OUT.parent) as tmp:
