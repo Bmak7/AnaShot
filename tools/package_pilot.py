@@ -1,4 +1,4 @@
-"""Assemble a local, verified 0.5.0 pilot distribution without publishing it."""
+"""Assemble a local, verified 0.6.0 pilot distribution without publishing it."""
 import base64
 import json
 import hashlib
@@ -12,7 +12,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 TOOLS = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0"
-TAG = "0.5.0-pilot"
+TAG = "0.6.0-pilot"
 NAME = "AnaShot-" + TAG
 APK = BUILD / (NAME + ".apk")
 OUT = BUILD / "releases" / TAG
@@ -34,7 +34,7 @@ def digest(file):
 
 def verify():
     info = run(TOOLS / "aapt", "dump", "badging", APK)
-    for needle in ("name='app.anashot.pilot' versionCode='5' versionName='0.5.0'",
+    for needle in ("name='app.anashot.pilot' versionCode='6' versionName='0.6.0'",
                    "sdkVersion:'24'", "\nlaunchable-activity:", "\nleanback-launchable-activity:"):
         require(needle in info, f"Missing expected package metadata {needle}")
     require("application-debuggable" not in info, "Pilot must be non-debuggable")
@@ -72,7 +72,7 @@ def sources(target):
         rel = Path(entry)
         component = rel.parts[0]
         keep = entry in roots or entry == "app/catalog.pub" or entry.startswith("app/src/main/assets/catalog/") or entry in ("gradle/wrapper/gradle-wrapper.jar",
-            "gradle/wrapper/gradle-wrapper.properties", "provider-api/v1.api")
+            "gradle/wrapper/gradle-wrapper.properties", "provider-api/v2.api")
         keep |= component in modules and (entry == component + "/build.gradle.kts" or (
             entry.startswith(component + "/src/") and rel.suffix in {".kt", ".xml", ".ts"}))
         keep |= component == "tools" and rel.suffix in {".py", ".sh", ".gradle"}
@@ -83,6 +83,8 @@ def sources(target):
         if not keep:
             continue
         path = ROOT / entry
+        if not path.exists():
+            continue
         require(path.resolve() == path and path.is_file(), f"Unexpected source path {entry}")
         included.append(entry)
     require(roots.issubset(included) and "app/src/main/AndroidManifest.xml" in included, "Incomplete source tree")
@@ -103,7 +105,7 @@ def package():
     with tempfile.TemporaryDirectory(dir=OUT.parent) as tmp:
         stage = Path(tmp)
         shutil.copyfile(APK, stage / APK.name)
-        shutil.copyfile(ROOT / "provider-api/build/libs/provider-api.jar", stage / "AnaShot-provider-api-v1.jar")
+        shutil.copyfile(ROOT / "provider-api/build/libs/provider-api.jar", stage / "AnaShot-provider-api-v2.jar")
         shutil.copyfile(ROOT / "release/NOTES.md", stage / "NOTES.md")
         sources(stage / (NAME + "-source.zip"))
         with zipfile.ZipFile(stage / "AnaShot-notices.zip", "w") as archive:

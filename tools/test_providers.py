@@ -70,9 +70,8 @@ def run():
         ui.key("DPAD_DOWN")
         ui.key("DPAD_CENTER")
     else:
-        # The controls disappear after five seconds. A full UI hierarchy dump on
-        # a cold emulator can take longer, so tap the visible bottom-right pill.
-        ui.shell("input", "tap", str(round(width*.89)), str(round(height*.89)))
+        ui.shell("input", "tap", str(round(width * .5)), str(round(height * .5)))
+        ui.tap("Sources")
         ui.tap("YacineTV")
     check_video("close")
     ui.capture(device + "-yacine")

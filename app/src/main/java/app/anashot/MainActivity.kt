@@ -69,7 +69,8 @@ internal fun ShotTheme(tv: Boolean, arabic: Boolean, content: @Composable () -> 
 class MainActivity : ComponentActivity() {
     private val executor = Executors.newSingleThreadExecutor()
     private var report by mutableStateOf(Report("", emptyList()))
-    private var busy by mutableStateOf(false)
+    private var busy by mutableStateOf(true)
+    private var refreshing = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,7 +99,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun update(force: Boolean) {
-        if (busy) return
+        if (refreshing) return
+        refreshing = true
         busy = true
         executor.execute {
             val result = try {
@@ -111,6 +113,7 @@ class MainActivity : ComponentActivity() {
             }
             runOnUiThread {
                 if (!isDestroyed) {
+                    refreshing = false
                     busy = false
                     report = result
                     if (BuildConfig.LAB) {

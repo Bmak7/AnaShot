@@ -2,6 +2,7 @@ package app.anashot
 
 import android.content.Context
 import app.anashot.api.MatchProvider
+import app.anashot.api.StatefulProvider
 import dalvik.system.DexClassLoader
 import java.io.File
 import java.util.concurrent.Executors
@@ -22,8 +23,9 @@ internal class ProviderRuntime private constructor(private val context: Context)
         }
     }
 
-    private val store = context.getSharedPreferences(if (BuildConfig.LAB) "registry-v1" else "registry-public-v1", Context.MODE_PRIVATE)
-    private val directory = File(context.noBackupFilesDir, "providers").apply { mkdirs() }
+    private val store = context.getSharedPreferences(if (BuildConfig.LAB) "registry-v2" else "registry-public-v2", Context.MODE_PRIVATE)
+    private val directory = File(context.noBackupFilesDir, "providers-v2").apply { mkdirs() }
+    private val stateDirectory = File(context.noBackupFilesDir, "provider-state").apply { mkdirs() }
     private val loaded = linkedMapOf<String, Installed>()
     private var restored = false
     private fun file(entry: Entry) = File(directory, "${entry.digest}.jar")
@@ -175,6 +177,9 @@ internal class ProviderRuntime private constructor(private val context: Context)
             check(clazz.classLoader === loader)
             val provider = clazz.getDeclaredConstructor().newInstance()
             check(provider.id == entry.id && provider.version == entry.version)
+            if (provider is StatefulProvider) {
+                provider.initStorage(File(stateDirectory, entry.id).apply { mkdirs() })
+            }
             provider.selfTest()
             Installed(entry, provider)
         }

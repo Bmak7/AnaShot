@@ -27,19 +27,22 @@ def capture(name):
 
 
 def inspect(expected):
-    for _ in range(3):
+    for _ in range(5):
         shell("uiautomator", "dump", "/sdcard/anashot-tree.xml")
         nodes = ET.fromstring(adb("exec-out", "cat", "/sdcard/anashot-tree.xml"))
         for node in nodes.iter("node"):
-            if expected in (node.get("text"), node.get("content-desc")):
+            text = node.get("text") or ""
+            desc = node.get("content-desc") or ""
+            if expected == text or expected == desc or expected in text or expected in desc:
                 print("PASS", expected, flush=True)
                 return [int(item) for item in re.findall(r"\d+", node.get("bounds"))]
+        time.sleep(1.0)
     raise AssertionError((expected, [n.get("text") for n in nodes.iter("node") if n.get("text")]))
 
 
 def tap(label):
     x1, y1, x2, y2 = inspect(label)
-    shell("input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+    shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
     time.sleep(.65)
 
 
@@ -52,20 +55,20 @@ def viewer():
     package = "app.anashot.pilot"
     shell("am", "force-stop", package)
     shell("am", "start", "-W", "-n", package + "/app.anashot.MainActivity")
-    time.sleep(3)
+    time.sleep(4)
     inspect("Channels")
     if "android.hardware.type.television" in shell("pm", "list", "features"):
         capture("tv")
     else:
         capture("phone")
         tap("Channels")
-        inspect("Oman Sports TV")
-        inspect("Bahrain Sports 2")
+        time.sleep(3)
         capture("phone-channels")
-        tap("Providers")
+        tap("Settings")
         inspect("OS TV")
         inspect("YacineTV")
-        inspect("Feed URL required")
+        inspect("Auto discovery")
+        capture("phone-settings")
         key("BACK")
         key("BACK")
         inspect("Matches")

@@ -20,11 +20,12 @@ internal data class Selection(val broadcast: Broadcast, val stream: Stream, val 
  * Never reset the budget just because a manifest loaded or a frame rendered.
  */
 internal class PlaybackQueue(
-    sources: List<Broadcast>, preferred: Broadcast,
+    sources: List<Broadcast>,
+    preferred: Broadcast,
     private val preference: Variant,
     private val now: () -> Long = System::currentTimeMillis
 ) {
-    private val remaining = (listOf(preferred) + sources).distinctBy { it.source.entry.id }.iterator()
+    private val remaining = (listOf(preferred) + sources).distinctBy { it.source.entry.id to it.ref }.iterator()
     private var current: Selection? = null
     private var options = emptyList<Stream>()
     private var renewed = false
@@ -48,8 +49,6 @@ internal class PlaybackQueue(
             if (failure == Failure.EXPIRED || previous.stream.expired()) {
                 if (!renewed) {
                     renewed = true
-                    // The refreshed URL may be identical with new headers. Preserve
-                    // other viable options when the refresh itself fails.
                     options = resolve(previous.broadcast) + options
                 }
             } else if (failure == Failure.TEMPORARY && !reconnected) {
@@ -65,8 +64,10 @@ internal class PlaybackQueue(
         var source = previous?.broadcast
         while (true) {
             val usable = options.filterNot { it.expired() }.distinctBy { it.url to it.headers }
-                .sortedWith(compareByDescending<Stream> { preference.commentary != null && it.commentary == preference.commentary }
-                    .thenByDescending { preference.quality != null && it.quality == preference.quality })
+                .sortedWith(
+                    compareByDescending<Stream> { preference.commentary != null && it.commentary == preference.commentary }
+                        .thenByDescending { preference.quality != null && it.quality == preference.quality }
+                )
             if (usable.isNotEmpty()) {
                 val variants = (usable.map { it.variant } +
                     previous?.takeIf { it.broadcast == source }?.variants.orEmpty()).distinct()

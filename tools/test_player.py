@@ -52,7 +52,7 @@ if tv:
 else:
     ui.tap("Rewind 10 seconds")
     ui.tap("Lock controls")
-    tap(.946, .109)
+    ui.tap("Unlock")
     ui.tap("720p")
     ui.inspect("Playback")
     ui.capture("phone-settings")

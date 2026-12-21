@@ -6,8 +6,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackQueueTest {
-    private fun handle(name: String) = Broadcast(Installed(
-        Entry(name, name, 1, 1, 24, "", "", "", false),
+    private fun handle(name: String, ref: String = "$name-ref") = Broadcast(Installed(
+        Entry(name, name, 1, PROVIDER_API, 24, "", "", "", false),
         object : MatchProvider {
             override val id = name
             override val version = 1
@@ -15,7 +15,7 @@ class PlaybackQueueTest {
             override fun listMatches(windowUtc: WindowUtc) = emptyList<Match>()
             override fun resolve(eventRef: String) = emptyList<Stream>()
         }
-    ), "$name-ref")
+    ), ref)
     private val a = handle("a")
     private val b = handle("b")
     private val live = Stream("https://example.org/primary.m3u8", Format.HLS, "720p", "English")
@@ -32,6 +32,14 @@ class PlaybackQueueTest {
         assertEquals(listOf(a, a, b), calls)
         assertEquals(other, choice?.stream)
         assertNull(queue.next(Failure.UNPLAYABLE) { error("Loop") })
+    }
+
+    @Test fun multipleChannelRefsFromSameProviderFallBackInOrder() = runBlocking {
+        val hd = handle("yacine", "channel:1080")
+        val sd = handle("yacine", "channel:720")
+        val multi = PlaybackQueue(listOf(hd, sd), hd, Variant(null, null)) { clock }
+        val first = multi.next(null) { if (it == hd) emptyList() else listOf(live) }
+        assertEquals(sd, first?.broadcast)
     }
 
     @Test fun refreshedHeadersWinEvenAtSameUrl() = runBlocking {

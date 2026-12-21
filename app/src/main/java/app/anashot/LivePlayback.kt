@@ -11,8 +11,11 @@ import kotlinx.coroutines.*
 private fun PlaybackException.failure(): Failure {
     val http = generateSequence<Throwable>(this) { it.cause }
         .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-    return classifyFailure(http?.responseCode, errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW,
-        errorCode in 2000..2008)
+    return classifyFailure(
+        http?.responseCode,
+        errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW,
+        errorCode in 2000..2008
+    )
 }
 
 /** Each session is confined to the main thread. A manual choice cancels the whole old retry loop. */
@@ -26,9 +29,9 @@ internal class LivePlayback(
     suspend fun run() {
         var failure: Failure? = null
         while (true) {
-            val choice = withTimeoutOrNull(24_000) {
+            val choice = withTimeoutOrNull(30_000) {
                 queue.next(failure) { broadcast ->
-                    providerCall { broadcast.source.provider.resolve(broadcast.ref).take(32) }.orEmpty()
+                    providerCall(18_000) { broadcast.source.provider.resolve(broadcast.ref).take(32) }.orEmpty()
                 }
             } ?: return
             onAttempt(choice, failure)
@@ -44,7 +47,6 @@ internal class LivePlayback(
             failure = issue
             onRecover(issue)
             if (failure == Failure.TEMPORARY) delay(1_000)
-            // Don't reenter ExoPlayer from its error callback, even for a cached variant.
             yield()
         }
     }
@@ -86,8 +88,6 @@ internal class LivePlayback(
         }
         player.addListener(listener)
         try {
-            // A new source starts at the manifest's default live position, including
-            // after a behind-live-window error. Preserve the viewer's pause state.
             player.setMediaSource(media)
             player.prepare()
             result.await()

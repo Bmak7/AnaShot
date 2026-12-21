@@ -18,15 +18,23 @@ private fun Tracks.choices(type: Int, locale: Locale) = groups.filter { it.type 
             val title = if (type == C.TRACK_TYPE_VIDEO && format.height > 0) {
                 listOfNotNull("${format.height}p", format.frameRate.takeIf { it >= 48 }?.let { "${it.toInt()} fps" })
                     .joinToString("  ·  ")
-            } else format.label ?: format.language?.let { Locale.forLanguageTag(it).getDisplayLanguage(locale) }
-                ?: "#${index + 1}"
+            } else {
+                format.label
+                    ?: format.language?.let { Locale.forLanguageTag(it).getDisplayLanguage(locale) }
+                    ?: "#${index + 1}"
+            }
             Choice(title, group, index)
         }
     }.distinctBy { it.name }
 
 @Composable
-internal fun PlayerSettings(player: Player, resize: Int, cycleSize: () -> Unit,
-                            pip: (() -> Unit)?, dismiss: () -> Unit) {
+internal fun PlayerSettings(
+    player: Player,
+    resize: Int,
+    cycleSize: () -> Unit,
+    pip: (() -> Unit)?,
+    dismiss: () -> Unit
+) {
     val focus = remember { FocusRequester() }
     val ar = LocalArabic.current
     var tracks by remember(player) { mutableStateOf(player.currentTracks) }
@@ -44,9 +52,9 @@ internal fun PlayerSettings(player: Player, resize: Int, cycleSize: () -> Unit,
             2 -> tr("Stretch", "تمديد")
             else -> tr("Fit", "احتواء")
         }
-        Action(tr("Screen  ·  ", "الشاشة  ·  ") + size, full.focusRequester(focus), onClick=cycleSize)
-        if (LocalTv.current) LaunchedEffect(Unit) { focus.requestFocus() }
-        if (pip != null) Action(tr("Picture in picture", "صورة داخل صورة"), full, onClick=pip)
+        Action(tr("Screen  ·  ", "الشاشة  ·  ") + size, full.focusRequester(focus), onClick = cycleSize)
+        if (LocalTv.current) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+        if (pip != null) Action(tr("Picture in picture", "صورة داخل صورة"), full, onClick = pip)
         for (type in listOf(C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT)) {
             val choices = tracks.choices(type, if (ar) Locale("ar") else Locale.ENGLISH)
             if (choices.isEmpty()) continue
@@ -60,27 +68,37 @@ internal fun PlayerSettings(player: Player, resize: Int, cycleSize: () -> Unit,
                 player.trackSelectionParameters = builder.build()
                 dismiss()
             }
-            Label(when (type) {
-                C.TRACK_TYPE_VIDEO -> tr("Video quality", "جودة الفيديو")
-                C.TRACK_TYPE_AUDIO -> tr("Audio", "الصوت")
-                else -> tr("Captions", "الترجمة")
-            }, 15, Muted)
+            Label(
+                when (type) {
+                    C.TRACK_TYPE_VIDEO -> tr("Video quality", "جودة الفيديو")
+                    C.TRACK_TYPE_AUDIO -> tr("Audio", "الصوت")
+                    else -> tr("Captions", "الترجمة")
+                },
+                14,
+                Muted
+            )
             val off = type == C.TRACK_TYPE_TEXT
             val automatic = if (off) choices.none { it.group.isTrackSelected(it.index) }
-                else choices.none { params.overrides.containsKey(it.group.mediaTrackGroup) }
+            else choices.none { params.overrides.containsKey(it.group.mediaTrackGroup) }
             if (choices.size > 1 || off) {
                 Action(if (off) tr("Off", "إيقاف") else tr("Auto", "تلقائي"), full, automatic) { select(null) }
             }
             for (choice in choices) {
                 val selected = choice.group.isTrackSelected(choice.index)
-                if (choices.size == 1 && !off) Label(choice.name, 17, Lime, modifier = Modifier.padding(bottom=4.dp))
+                if (choices.size == 1 && !off) Label(choice.name, 16, Lime, modifier = Modifier.padding(bottom = 4.dp))
                 else Action(choice.name, full, !automatic && selected) { select(choice) }
             }
         }
         if (!LocalTv.current) {
-            Label(tr("Swipe up or down on the left for brightness or on the right for volume. Double tap either side to skip 10 seconds.",
-                "اسحب عمودياً على اليسار للسطوع أو اليمين للصوت. انقر مرتين على أحد الجانبين للتنقل ١٠ ثوانٍ."),
-                14, Muted, lines=4)
+            Label(
+                tr(
+                    "Hold screen for 2× speed. Swipe vertically on left for brightness or right for volume. Double-tap sides to skip 10s.",
+                    "اضغط مطولاً لتسريع ٢×. اسحب عمودياً على اليسار للسطوع أو اليمين للصوت. انقر مرتين للتقديم والترجيع ١٠ ثوانٍ."
+                ),
+                13,
+                Muted,
+                lines = 4
+            )
         }
     }
 }

@@ -7,19 +7,40 @@ import java.util.Locale
 internal enum class FeedFilter { ALL, CHANNELS, LIVE, UPCOMING }
 
 internal data class Fixture(
-    val match: Match, val homeMark: Int, val awayMark: Int,
-    val homeArabic: String, val awayArabic: String, val leagueArabic: String,
-    val broadcasts: List<Broadcast> = emptyList(), val channel: String? = null
+    val match: Match,
+    val homeMark: Int,
+    val awayMark: Int,
+    val homeArabic: String,
+    val awayArabic: String,
+    val leagueArabic: String,
+    val broadcasts: List<Broadcast> = emptyList(),
+    val channel: String? = null,
+    val group: String? = null,
+    val logoUrl: String? = null,
+    val providerIds: Set<String> = broadcasts.map { it.source.entry.id }.toSet()
 ) {
     val live get() = match.status == Status.LIVE || match.status == Status.BREAK
     val key get() = match.eventRef
+    val homeLogo get() = match.home.badgeUrl?.takeIf { it.isNotBlank() }
+    val awayLogo get() = match.away.badgeUrl?.takeIf { it.isNotBlank() }
+    val leagueLogo get() = match.leagueLogoUrl?.takeIf { it.isNotBlank() }
+    val broadcastChannel get() = channel ?: match.channel?.takeIf { it.isNotBlank() }
+    val commentary get() = match.commentary?.takeIf { it.isNotBlank() }
+    val isChannel get() = channel != null
+
     fun league(ar: Boolean) = if (ar) leagueArabic else match.competition.orEmpty()
+
     // Explicit left-to-right boundaries keep Arabic numerals aligned with the crests.
     fun score(ar: Boolean): String {
         if (match.home.goals == null || match.away.goals == null) return if (ar) "ضد" else "VS"
-        return String.format(if (ar) Locale("ar") else Locale.US, "\u200E%d\u200E – \u200E%d\u200E",
-            match.home.goals, match.away.goals)
+        return String.format(
+            if (ar) Locale("ar") else Locale.US,
+            "\u200E%d\u200E – \u200E%d\u200E",
+            match.home.goals,
+            match.away.goals
+        )
     }
+
     fun home(ar: Boolean) = if (ar) homeArabic else match.home.name
     fun away(ar: Boolean) = if (ar) awayArabic else match.away.name
 }
@@ -31,4 +52,8 @@ internal fun List<Fixture>.visible(filter: FeedFilter) = filter {
         FeedFilter.LIVE -> it.live
         FeedFilter.UPCOMING -> it.match.status == Status.SCHEDULED
     }
-}.sortedWith(compareByDescending<Fixture> { it.live }.thenBy { it.match.kickoffUtc ?: Long.MAX_VALUE })
+}.sortedWith(
+    compareByDescending<Fixture> { it.live }
+        .thenByDescending { it.broadcasts.isNotEmpty() }
+        .thenBy { it.match.kickoffUtc ?: Long.MAX_VALUE }
+)

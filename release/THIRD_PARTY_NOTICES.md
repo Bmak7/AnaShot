@@ -9,6 +9,7 @@ The complete Gradle resolution list for the pilot runtime is in [pilot-dependenc
 | AndroidX, Jetpack Compose, Media3 and WorkManager | [Android Open Source Project](https://android.googlesource.com/platform/frameworks/support/) and [AndroidX Media](https://github.com/androidx/media) | [Apache License 2.0](licenses/Apache-2.0) |
 | Kotlin standard library, annotations and coroutines | [JetBrains](https://github.com/JetBrains/kotlin) and [Kotlin contributors](https://github.com/Kotlin/kotlinx.coroutines) | [Apache License 2.0](licenses/Apache-2.0) |
 | OkHttp and Okio | [Square](https://github.com/square/okhttp) and [Okio contributors](https://github.com/square/okio) | [Apache License 2.0](licenses/Apache-2.0) |
+| Coil | [Coil Contributors](https://github.com/coil-kt/coil) | [Apache License 2.0](licenses/Apache-2.0) |
 | Guava and failureaccess | [Google](https://github.com/google/guava) | [Apache License 2.0](licenses/Apache-2.0) |
 | Gradle wrapper in the source archive | [Gradle](https://github.com/gradle/gradle) | [Apache License 2.0](licenses/Apache-2.0) |
 

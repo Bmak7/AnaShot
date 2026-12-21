@@ -9,7 +9,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 
-internal data class Broadcast(val source: Installed, val ref: String)
+internal data class Broadcast(val source: Installed, val ref: String, val label: String? = null)
 internal data class Listing(val source: Installed, val matches: List<Match>?)
 internal data class ScheduleState(
     val fixtures: List<Fixture> = emptyList(),
@@ -23,12 +23,12 @@ private val workers = Executors.newFixedThreadPool(6) { runnable ->
 }
 
 // Stop waiting even when a blocking plug-in ignores interruption. Never run it on the UI thread.
-internal suspend fun <T> providerCall(timeout: Long = 8_000, block: () -> T): T? =
+internal suspend fun <T> providerCall(timeout: Long = 20_000, block: () -> T): T? =
     withTimeoutOrNull(timeout) {
         suspendCancellableCoroutine { continuation ->
             val task = workers.submit {
                 val result = try { block() } catch (_: Exception) { null } catch (_: LinkageError) { null }
-                continuation.resume(result)
+                if (continuation.isActive) continuation.resume(result)
             }
             continuation.invokeOnCancellation { task.cancel(true) }
         }
@@ -48,7 +48,7 @@ internal fun dayWindow(now: Long): WindowUtc {
 }
 
 internal suspend fun refreshMatches(
-    sources: List<Installed>, timeout: Long = 8_000, publish: (ScheduleState) -> Unit
+    sources: List<Installed>, timeout: Long = 20_000, publish: (ScheduleState) -> Unit
 ) = coroutineScope {
     val now = System.currentTimeMillis()
     val window = dayWindow(now)
@@ -71,22 +71,42 @@ internal suspend fun refreshMatches(
     }
 }
 
-private fun normalized(text: String?) =
-    Normalizer.normalize(text.orEmpty(), Normalizer.Form.NFKC).lowercase().filter { it.isLetterOrDigit() }
+private val DIACRITICS_REGEX = Regex("[\\p{M}ـ]")
+private val CLUB_PREFIX_REGEX = Regex("\\b(fc|cf|sc|ac|afc|club)\\b")
+
+internal fun normalizedToken(text: String?): String {
+    val base = Normalizer.normalize(text.orEmpty(), Normalizer.Form.NFKC)
+        .replace(DIACRITICS_REGEX, "")
+        .replace(".", "")
+        .lowercase()
+        .replace('أ', 'ا')
+        .replace('إ', 'ا')
+        .replace('آ', 'ا')
+        .replace('ى', 'ي')
+        .replace('ة', 'ه')
+        .replace(CLUB_PREFIX_REGEX, " ")
+    return base.filter { it.isLetterOrDigit() }
+}
+
+private fun competitionCompatible(a: String, b: String): Boolean {
+    if (a.isEmpty() || b.isEmpty()) return false
+    return a == b || a.contains(b) || b.contains(a)
+}
 
 private data class Event(val source: Installed, val match: Match) {
-    val home = normalized(match.home.name)
-    val away = normalized(match.away.name)
-    val competition = normalized(match.competition)
+    val home = normalizedToken(match.home.name)
+    val away = normalizedToken(match.away.name)
+    val competition = normalizedToken(match.competition)
     val shared = match.fixtureId?.takeIf { it.isNotBlank() }
+
     fun compatible(other: Event, window: WindowUtc): Boolean {
         if (source.entry.id == other.source.entry.id) return false
         if (shared != null && other.shared != null) return shared == other.shared
         val a = match.kickoffUtc ?: return false
         val b = other.match.kickoffUtc ?: return false
         return home.isNotEmpty() && away.isNotEmpty() && home == other.home && away == other.away &&
-            competition.isNotEmpty() && competition == other.competition &&
-            (a < window.start) == (b < window.start) && abs(a - b) <= 10 * 60_000
+            competitionCompatible(competition, other.competition) &&
+            (a < window.start) == (b < window.start) && abs(a - b) <= 15 * 60_000
     }
 }
 
@@ -102,9 +122,9 @@ internal fun aggregate(results: List<Listing>, window: WindowUtc, now: Long): Li
                 }
         }.map { Event(source, it) }
         // Require a unique mapping in both directions, including doubleheaders.
-        val candidates = events.map { event -> groups.singleOrNull { group ->
-            group.all { it.compatible(event, window) }
-        } }
+        val candidates = events.map { event ->
+            groups.singleOrNull { group -> group.all { it.compatible(event, window) } }
+        }
         events.forEachIndexed { index, event ->
             val target = candidates[index]
             if (target != null && candidates.count { it === target } == 1) target.add(event)
@@ -117,12 +137,40 @@ internal fun aggregate(results: List<Listing>, window: WindowUtc, now: Long): Li
         val options = group.filter { it.match.status != Status.SCHEDULED }.ifEmpty { group }
         val best = options.maxBy { event ->
             val m = event.match
-            (if (m.home.goals != null && m.away.goals != null) 2 else 0) + (if (m.minute != null) 1 else 0)
+            (if (m.hasStream) 4 else 0) +
+                (if (m.home.goals != null && m.away.goals != null) 2 else 0) +
+                (if (m.minute != null) 1 else 0) +
+                (if (!m.home.badgeUrl.isNullOrBlank() && !m.away.badgeUrl.isNullOrBlank()) 1 else 0)
         }.match
-        val m = best.copy(eventRef = key, kickoffUtc = best.kickoffUtc ?: group.firstNotNullOfOrNull { it.match.kickoffUtc },
-            competition = best.competition ?: group.firstNotNullOfOrNull { it.match.competition })
-        fun mark(team: Team) = 2 + (normalized(team.name).hashCode() and 0xffff) % 30
-        Fixture(m, mark(m.home), mark(m.away), m.home.name, m.away.name, m.competition.orEmpty(),
-            options.filterNot { it.source.provider is ScoresOnly }.map { Broadcast(it.source, it.match.eventRef) })
+        val homeBadge = best.home.badgeUrl?.takeIf { it.isNotBlank() }
+            ?: group.firstNotNullOfOrNull { it.match.home.badgeUrl?.takeIf(String::isNotBlank) }
+        val awayBadge = best.away.badgeUrl?.takeIf { it.isNotBlank() }
+            ?: group.firstNotNullOfOrNull { it.match.away.badgeUrl?.takeIf(String::isNotBlank) }
+        val m = best.copy(
+            eventRef = key,
+            home = best.home.copy(badgeUrl = homeBadge),
+            away = best.away.copy(badgeUrl = awayBadge),
+            kickoffUtc = best.kickoffUtc ?: group.firstNotNullOfOrNull { it.match.kickoffUtc },
+            endUtc = best.endUtc ?: group.firstNotNullOfOrNull { it.match.endUtc },
+            competition = best.competition ?: group.firstNotNullOfOrNull { it.match.competition },
+            channel = best.channel ?: group.firstNotNullOfOrNull { it.match.channel },
+            commentary = best.commentary ?: group.firstNotNullOfOrNull { it.match.commentary },
+            leagueLogoUrl = best.leagueLogoUrl ?: group.firstNotNullOfOrNull { it.match.leagueLogoUrl }
+        )
+        fun mark(team: Team) = 2 + (normalizedToken(team.name).hashCode() and 0xffff) % 30
+        val broadcasts = options
+            .filter { it.match.hasStream && it.source.provider !is ScoresOnly }
+            .map { Broadcast(it.source, it.match.eventRef) }
+        val providers = group.map { it.source.entry.id }.toSet()
+        Fixture(
+            match = m,
+            homeMark = mark(m.home),
+            awayMark = mark(m.away),
+            homeArabic = m.home.name,
+            awayArabic = m.away.name,
+            leagueArabic = m.competition.orEmpty(),
+            broadcasts = broadcasts,
+            providerIds = providers
+        )
     }
 }

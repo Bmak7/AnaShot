@@ -9,7 +9,7 @@ class ProviderFeedTest {
     private val window = WindowUtc(0, 86_400_000)
     private val game = Match("x", Team("City F.C."), Team("United"), "Cup", 1_200_000, status = Status.LIVE)
     private fun provider(name: String, list: () -> List<Match> = { emptyList() }) =
-        Installed(Entry(name, name, 1, 1, 24, "", "", "", false), object : MatchProvider {
+        Installed(Entry(name, name, 1, PROVIDER_API, 24, "", "", "", false), object : MatchProvider {
             override val id = name
             override val version = 1
             override fun selfTest() {}
@@ -27,8 +27,39 @@ class ProviderFeedTest {
         val before = merge(game, other).single()
         val after = merge(game, other.copy(home = Team("City FC", goals = 1))).single()
         assertEquals(before.key, after.key)
-        assertEquals(listOf("x","y"), after.broadcasts.map { it.ref })
+        assertEquals(listOf("x", "y"), after.broadcasts.map { it.ref })
         assertEquals(1, after.match.home.goals)
+    }
+
+    @Test fun mergesArabicHamzaAndCompetitionVariantsAcrossYacineAndOscar() {
+        val yacineMatch = Match(
+            eventRef = "event:1",
+            home = Team("تشيلسي"),
+            away = Team("استون فيلا"),
+            competition = "الدوري الإنجليزي الممتاز",
+            kickoffUtc = 1_200_000,
+            status = Status.LIVE,
+            channel = "beIN SPORTS 1",
+            commentary = "حفيظ دراجي"
+        )
+        val oscarMatch = Match(
+            eventRef = "match:2:63",
+            home = Team("تشيلسي", badgeUrl = "https://img.example/che.png"),
+            away = Team("أستون فيلا", badgeUrl = "https://img.example/avl.png"),
+            competition = "الدوري الانجليزي",
+            kickoffUtc = 1_200_000,
+            status = Status.LIVE
+        )
+        val merged = aggregate(
+            listOf(Listing(provider("yacine"), listOf(yacineMatch)), Listing(provider("oscar"), listOf(oscarMatch))),
+            window,
+            1_300_000
+        ).single()
+        assertEquals(2, merged.broadcasts.size)
+        assertEquals(setOf("yacine", "oscar"), merged.providerIds)
+        assertEquals("https://img.example/che.png", merged.homeLogo)
+        assertEquals("beIN SPORTS 1", merged.broadcastChannel)
+        assertEquals("حفيظ دراجي", merged.commentary)
     }
 
     @Test fun missingTimeRequiresSharedId() {
