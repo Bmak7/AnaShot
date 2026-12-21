@@ -1,4 +1,4 @@
-"""Assemble a local, verified 0.6.0 pilot distribution without publishing it."""
+"""Assemble a local, verified 0.6.1 pilot distribution without publishing it."""
 import base64
 import json
 import hashlib
@@ -12,7 +12,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 TOOLS = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0"
-TAG = "0.6.0-pilot"
+TAG = "0.6.1-pilot"
 NAME = "AnaShot-" + TAG
 APK = BUILD / (NAME + ".apk")
 OUT = BUILD / "releases" / TAG
@@ -34,7 +34,7 @@ def digest(file):
 
 def verify():
     info = run(TOOLS / "aapt", "dump", "badging", APK)
-    for needle in ("name='app.anashot.pilot' versionCode='6' versionName='0.6.0'",
+    for needle in ("name='app.anashot.pilot' versionCode='7' versionName='0.6.1'",
                    "sdkVersion:'24'", "\nlaunchable-activity:", "\nleanback-launchable-activity:"):
         require(needle in info, f"Missing expected package metadata {needle}")
     require("application-debuggable" not in info, "Pilot must be non-debuggable")

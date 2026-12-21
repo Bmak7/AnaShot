@@ -62,9 +62,12 @@ internal class ProviderRuntime private constructor(private val context: Context)
             }
         }
         restored = true
-        if (!BuildConfig.LAB && loaded.isEmpty() && store.getLong("revision", 0) == 0L) {
+        if (!BuildConfig.LAB) {
             val bundled = context.assets.open("catalog/providers.json").bufferedReader().use { it.readText() }
-            install(bundled, bundled = true)
+            val bundledRev = runCatching { Catalog.verify(bundled).revision }.getOrDefault(0L)
+            if ((loaded.isEmpty() && store.getLong("revision", 0) == 0L) || bundledRev > store.getLong("revision", 0)) {
+                install(bundled, bundled = true)
+            }
         }
         return report("Saved providers")
     }

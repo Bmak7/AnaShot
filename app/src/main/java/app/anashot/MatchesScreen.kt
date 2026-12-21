@@ -128,10 +128,12 @@ internal fun MatchesScreen(
             selected = item.key
             return
         }
+        val preferred = source?.source?.entry?.id
+            ?: selectedProviderId?.takeIf { pid -> item.broadcasts.any { it.source.entry.id == pid } }
         PlayerActivity.pending = item
         context.startActivity(
             Intent(context, PlayerActivity::class.java)
-                .putExtra("provider", source?.source?.entry?.id)
+                .putExtra("provider", preferred)
                 .putExtra("event", item.key)
         )
     }

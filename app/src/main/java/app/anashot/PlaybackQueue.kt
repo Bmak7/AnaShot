@@ -26,6 +26,7 @@ internal class PlaybackQueue(
     private val now: () -> Long = System::currentTimeMillis
 ) {
     private val remaining = (listOf(preferred) + sources).distinctBy { it.source.entry.id to it.ref }.iterator()
+    private val tried = mutableSetOf<Pair<String, Map<String, String>>>()
     private var current: Selection? = null
     private var options = emptyList<Stream>()
     private var renewed = false
@@ -34,6 +35,7 @@ internal class PlaybackQueue(
     private var attempts = 0
 
     fun stablePlayback() {
+        tried.clear()
         renewed = false
         reconnected = false
         jumped = false
@@ -68,18 +70,22 @@ internal class PlaybackQueue(
                     compareByDescending<Stream> { preference.commentary != null && it.commentary == preference.commentary }
                         .thenByDescending { preference.quality != null && it.quality == preference.quality }
                 )
-            if (usable.isNotEmpty()) {
+            val fresh = usable.filterNot { (it.url to it.headers) in tried }
+            if (fresh.isNotEmpty()) {
+                val chosen = fresh.first()
+                tried += chosen.url to chosen.headers
                 val variants = (usable.map { it.variant } +
                     previous?.takeIf { it.broadcast == source }?.variants.orEmpty()).distinct()
-                options = usable.drop(1)
+                options = fresh.drop(1)
                 attempts++
-                return Selection(checkNotNull(source), usable.first(), variants).also { current = it }
+                return Selection(checkNotNull(source), chosen, variants).also { current = it }
             }
             if (source != null && options.isNotEmpty() && !renewed) {
                 renewed = true
             } else {
                 if (!remaining.hasNext()) return null
                 source = remaining.next()
+                tried.clear()
                 renewed = false
                 reconnected = false
                 jumped = false

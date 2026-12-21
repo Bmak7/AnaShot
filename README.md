@@ -2,19 +2,19 @@
 
 Live football matches and TV channels for Android phones, Android TV and Google TV. Arabic and English with full RTL support are built in.
 
-**[Download AnaShot 0.6.0 pilot](https://github.com/Bmak7/AnaShot/releases/download/v0.6.0-pilot/AnaShot-0.6.0-pilot.apk)** · [Checksums and source](https://github.com/Bmak7/AnaShot/releases/tag/v0.6.0-pilot) · [Extension repository](https://github.com/Bmak7/AnaShot-Providers)
+**[Download AnaShot 0.6.1 pilot](https://github.com/Bmak7/AnaShot/releases/download/v0.6.1-pilot/AnaShot-0.6.1-pilot.apk)** · [Checksums and source](https://github.com/Bmak7/AnaShot/releases/tag/v0.6.1-pilot) · [Extension repository](https://github.com/Bmak7/AnaShot-Providers)
 
 Install the same APK on Android 7.0 or newer. This prerelease uses the development signing certificate from earlier pilots and supports an in-place upgrade. See [release notes](release/NOTES.md).
 
 ## What’s included
 
-- **YacineTV & OS TV ready out of the box** — Both extensions ship in the bundled signed catalog (`catalog-2`) and automatically discover their active service endpoints, load live matches with scores, team badges, league logos, channels, and commentators, and aggregate matching fixtures across providers under one card.
+- **YacineTV & OS TV ready out of the box** — Both extensions ship in the bundled signed catalog (`catalog-3`) and automatically discover their active service endpoints, load live matches with scores, team badges, league logos, channels, and commentators, and aggregate matching fixtures across providers under one card.
 - **Channels tab** — Browse and search live TV and sports channels across providers, deduplicated across qualities and backed by multi-source fallback in the player.
 - **Automatic signed updates** — Additional providers and parser/endpoint fixes are delivered independently from [AnaShot-Providers](https://github.com/Bmak7/AnaShot-Providers) without reinstalling the APK. You can also disable/enable providers or optionally set a custom HTTPS endpoint override in **Settings**.
 
 ## Automatic updates
 
-The APK ships with [catalog 2](https://github.com/Bmak7/AnaShot-Providers/releases/tag/catalog-2) (`PROVIDER_API = 2`) and checks the latest signed GitHub release on startup, with a 15-minute interval after successful checks. WorkManager schedules connected background checks every six hours. Use **Settings → Check for updates** to refresh manually.
+The APK ships with [catalog 3](https://github.com/Bmak7/AnaShot-Providers/releases/tag/catalog-3) (`PROVIDER_API = 2`) and checks the latest signed GitHub release on startup, with a 15-minute interval after successful checks. WorkManager schedules connected background checks every six hours. Use **Settings → Check for updates** to refresh manually.
 
 Each extension runs as trusted code in the app process. The host verifies the catalog signature and expiry, checks the version and SHA-256 of each JAR, loads it from read-only app storage and tests it before activation. A failed update leaves the previous working version available. Revocations take effect when received. Playback pins the selected provider while the catalog changes. New providers using supported [API capabilities](provider-api/src/main/kotlin/app/anashot/api) can ship without a new APK.
 

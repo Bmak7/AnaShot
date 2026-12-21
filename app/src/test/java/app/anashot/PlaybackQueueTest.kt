@@ -100,4 +100,11 @@ class PlaybackQueueTest {
         assertEquals(7_000L, window.behind)
         assertFalse(SeekWindow().enabled)
     }
+
+    @Test fun deadStreamIsNotRetriedBeforeRemainingServersOnRefresh() = runBlocking {
+        val first = queue.next(null) { listOf(live, other) }
+        assertEquals(live, first?.stream)
+        val second = queue.next(Failure.EXPIRED) { listOf(live, other) }
+        assertEquals(other, second?.stream)
+    }
 }
