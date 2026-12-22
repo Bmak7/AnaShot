@@ -174,3 +174,36 @@ internal fun aggregate(results: List<Listing>, window: WindowUtc, now: Long): Li
         )
     }
 }
+
+internal data class ScheduleSelection(
+    val fixtures: List<Fixture>,
+    val activeProviderId: String?,
+    val fellBack: Boolean
+)
+
+/**
+ * Selects a single primary schedule source to prevent duplicate match cards across providers.
+ * Falls back automatically when the preferred source has no visible fixtures (or is disabled).
+ */
+internal fun selectScheduleFixtures(
+    fixtures: List<Fixture>,
+    preferredProviderId: String,
+    fallbackOrder: List<String> = listOf("yacine", "oscar", "genraltv")
+): ScheduleSelection {
+    if (preferredProviderId == "all" || fixtures.isEmpty()) {
+        return ScheduleSelection(fixtures, activeProviderId = if (preferredProviderId == "all") "all" else null, fellBack = false)
+    }
+    val preferred = fixtures.filter { preferredProviderId in it.providerIds }
+    if (preferred.isNotEmpty()) {
+        return ScheduleSelection(preferred, activeProviderId = preferredProviderId, fellBack = false)
+    }
+    val candidates = (fallbackOrder + fixtures.flatMap { it.providerIds }).distinct()
+        .filter { it != preferredProviderId }
+    for (id in candidates) {
+        val subset = fixtures.filter { id in it.providerIds }
+        if (subset.isNotEmpty()) {
+            return ScheduleSelection(subset, activeProviderId = id, fellBack = true)
+        }
+    }
+    return ScheduleSelection(fixtures, activeProviderId = null, fellBack = false)
+}

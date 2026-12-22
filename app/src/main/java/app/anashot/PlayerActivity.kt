@@ -95,7 +95,10 @@ class PlayerActivity : ComponentActivity() {
         game = snapshot
         val preferred = savedInstanceState?.getString("provider") ?: intent.getStringExtra("provider")
             ?: preferences.getString("provider", null)
-        broadcast = game.broadcasts.find { it.source.entry.id == preferred } ?: game.broadcasts.firstOrNull()
+        val preferredRef = savedInstanceState?.getString("ref") ?: intent.getStringExtra("ref")
+        broadcast = game.broadcasts.find { it.source.entry.id == preferred && preferredRef != null && it.ref == preferredRef }
+            ?: game.broadcasts.find { it.source.entry.id == preferred }
+            ?: game.broadcasts.firstOrNull()
         resize = preferences.getInt("resize", 0)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -108,6 +111,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("provider", broadcast?.source?.entry?.id)
+        outState.putString("ref", broadcast?.ref)
         super.onSaveInstanceState(outState)
     }
 
@@ -465,17 +469,29 @@ class PlayerActivity : ComponentActivity() {
                         else -> null
                     }
                     if (status != null) {
-                        Label(
-                            status,
-                            14,
-                            if (failed) Coral else Lime,
-                            FontWeight.Bold,
+                        Column(
                             Modifier
                                 .align(Alignment.Center)
-                                .offset(y = if (tv) 70.dp else 54.dp)
-                                .background(Navy.copy(alpha = .92f), Pill)
-                                .padding(horizontal = 14.dp, vertical = 6.dp)
-                        )
+                                .offset(y = if (tv) 76.dp else 64.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Label(
+                                status,
+                                14,
+                                if (failed) Coral else Lime,
+                                FontWeight.Bold,
+                                Modifier
+                                    .background(Navy.copy(alpha = .92f), Pill)
+                                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                            if (failed && game.broadcasts.size > 1) {
+                                Action(
+                                    text = tr("Switch source", "تغيير المصدر"),
+                                    icon = { Icon(Icons.Default.Dns, null, Modifier.size(16.dp), tint = it) }
+                                ) { choosing = true }
+                            }
+                        }
                     }
 
                     val description = broadcast?.let {

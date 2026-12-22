@@ -25,7 +25,7 @@ internal class PlaybackQueue(
     private val preference: Variant,
     private val now: () -> Long = System::currentTimeMillis
 ) {
-    private val remaining = (listOf(preferred) + sources).distinctBy { it.source.entry.id to it.ref }.iterator()
+    private val allRemaining = (listOf(preferred) + sources).distinctBy { it.source.entry.id to it.ref }.toMutableList()
     private val tried = mutableSetOf<Pair<String, Map<String, String>>>()
     private var current: Selection? = null
     private var options = emptyList<Stream>()
@@ -33,6 +33,7 @@ internal class PlaybackQueue(
     private var reconnected = false
     private var jumped = false
     private var attempts = 0
+    private var sourceAttempts = 0
 
     fun stablePlayback() {
         tried.clear()
@@ -40,6 +41,7 @@ internal class PlaybackQueue(
         reconnected = false
         jumped = false
         attempts = 0
+        sourceAttempts = 0
     }
 
     private fun Stream.expired() = (expiresUtc ?: Long.MAX_VALUE) <= now()
@@ -47,7 +49,9 @@ internal class PlaybackQueue(
     suspend fun next(failure: Failure?, resolve: suspend (Broadcast) -> List<Stream>): Selection? {
         if (attempts >= 6) return null
         val previous = current
-        if (previous != null) {
+        val hasBackup = allRemaining.isNotEmpty()
+        val rotateNow = previous != null && hasBackup && sourceAttempts >= MAX_ATTEMPTS_PER_SOURCE
+        if (previous != null && !rotateNow) {
             if (failure == Failure.EXPIRED || previous.stream.expired()) {
                 if (!renewed) {
                     renewed = true
@@ -56,14 +60,17 @@ internal class PlaybackQueue(
             } else if (failure == Failure.TEMPORARY && !reconnected) {
                 reconnected = true
                 attempts++
+                sourceAttempts++
                 return previous
             } else if (failure == Failure.BEHIND_LIVE && !jumped) {
                 jumped = true
                 attempts++
+                sourceAttempts++
                 return previous
             }
         }
-        var source = previous?.broadcast
+        var source = if (rotateNow) null else previous?.broadcast
+        if (rotateNow) options = emptyList()
         while (true) {
             val usable = options.filterNot { it.expired() }.distinctBy { it.url to it.headers }
                 .sortedWith(
@@ -78,19 +85,25 @@ internal class PlaybackQueue(
                     previous?.takeIf { it.broadcast == source }?.variants.orEmpty()).distinct()
                 options = fresh.drop(1)
                 attempts++
+                sourceAttempts++
                 return Selection(checkNotNull(source), chosen, variants).also { current = it }
             }
             if (source != null && options.isNotEmpty() && !renewed) {
                 renewed = true
             } else {
-                if (!remaining.hasNext()) return null
-                source = remaining.next()
+                if (allRemaining.isEmpty()) return null
+                source = allRemaining.removeAt(0)
                 tried.clear()
                 renewed = false
                 reconnected = false
                 jumped = false
+                sourceAttempts = 0
             }
             options = resolve(source)
         }
+    }
+
+    companion object {
+        private const val MAX_ATTEMPTS_PER_SOURCE = 3
     }
 }

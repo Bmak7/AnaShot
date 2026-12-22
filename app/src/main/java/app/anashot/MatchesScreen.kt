@@ -6,21 +6,24 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
@@ -29,6 +32,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -38,13 +42,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import app.anashot.api.ChannelProvider
 import app.anashot.api.ChannelsOnly
 import app.anashot.api.ConfigurableFeed
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MatchesScreen(
     report: Report,
@@ -65,6 +72,12 @@ internal fun MatchesScreen(
         })
     }
     var disabled by remember { mutableStateOf(context.preferences.getStringSet("disabled", emptySet()).orEmpty()) }
+    var scheduleSource by remember {
+        mutableStateOf(context.preferences.getString("schedule_source", "yacine") ?: "yacine")
+    }
+    var favorites by remember {
+        mutableStateOf(context.preferences.getStringSet("favorite_channels", emptySet()).orEmpty().toSet())
+    }
     val active by produceState<List<Installed>>(emptyList(), report.installed, disabled, urls) {
         value = report.installed.filterNot { it.entry.id in disabled }.mapNotNull { source ->
             val adapter = source.provider as? ConfigurableFeed ?: return@mapNotNull source
@@ -76,18 +89,45 @@ internal fun MatchesScreen(
         }
     }
     val sources = active.filterNot { it.provider is ChannelsOnly }
+    val channelSources = active.filter { it.provider is ChannelProvider }
     var retry by remember { mutableIntStateOf(0) }
     var feed by remember(sources) { mutableStateOf(ScheduleState(waiting = sources.isNotEmpty())) }
+    var matchRefreshing by remember { mutableStateOf(false) }
+
     LaunchedEffect(sources, retry) {
         if (sources.isEmpty()) return@LaunchedEffect
         (context as MainActivity).lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
+                matchRefreshing = true
                 refreshMatches(sources) { result ->
                     if (result.complete || !feed.complete || feed.fixtures.isEmpty()) feed = result
+                    if (result.complete) matchRefreshing = false
                 }
+                matchRefreshing = false
                 delay(60_000)
             }
         }
+    }
+
+    // Shared background channel cache (used by both Channels tab and cross-provider match source picker)
+    val channelResults = remember(channelSources, retry) { mutableStateMapOf<String, List<Station>?>() }
+    LaunchedEffect(channelSources, retry) {
+        coroutineScope {
+            for (source in channelSources) launch {
+                channelResults[source.entry.id] = providerCall(25_000) {
+                    (source.provider as ChannelProvider).listChannels().asSequence()
+                        .filter { it.ref.isNotBlank() && it.name.isNotBlank() }
+                        .distinctBy { it.ref }
+                        .take(2000)
+                        .map { Station(source, it, matchChannelKey(it.name)) }
+                        .toList()
+                }
+            }
+        }
+    }
+    val channelsLoading = channelResults.size < channelSources.size || (busy && channelSources.isEmpty())
+    val allStations = remember(channelResults.toMap(), channelSources) {
+        channelSources.flatMap { channelResults[it.entry.id].orEmpty() }
     }
 
     val ar = LocalArabic.current
@@ -98,22 +138,23 @@ internal fun MatchesScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var selectedProviderId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val loading = feed.waiting || (report.message.isEmpty() && busy)
+    val loading = (feed.waiting && feed.fixtures.isEmpty()) || (report.message.isEmpty() && busy)
     val allFailed = sources.isNotEmpty() && feed.failures.size == sources.size
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val schedule = feed.fixtures
-    val games = remember(filter, schedule, searchQuery, selectedProviderId) {
+
+    val scheduleSelection = remember(feed.fixtures, scheduleSource) {
+        selectScheduleFixtures(feed.fixtures, scheduleSource)
+    }
+    val schedule = scheduleSelection.fixtures
+    val games = remember(filter, schedule, searchQuery) {
         val q = normalizedToken(searchQuery)
         schedule.visible(filter).filter { fx ->
-            val providerMatch = selectedProviderId == null ||
-                selectedProviderId in fx.providerIds
-            val queryMatch = q.isEmpty() ||
+            q.isEmpty() ||
                 normalizedToken(fx.home(ar)).contains(q) ||
                 normalizedToken(fx.away(ar)).contains(q) ||
                 normalizedToken(fx.league(ar)).contains(q) ||
                 normalizedToken(fx.broadcastChannel).contains(q) ||
                 normalizedToken(fx.commentary).contains(q)
-            providerMatch && queryMatch
         }
     }
     val liveCount = remember(schedule) { schedule.count { it.live } }
@@ -121,6 +162,7 @@ internal fun MatchesScreen(
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
     val available = games.isNotEmpty()
+    val sidePad = if (tv) 40.dp else 16.dp
 
     fun watch(item: Fixture, source: Broadcast? = null) {
         selected = null
@@ -130,12 +172,19 @@ internal fun MatchesScreen(
         }
         val preferred = source?.source?.entry?.id
             ?: selectedProviderId?.takeIf { pid -> item.broadcasts.any { it.source.entry.id == pid } }
+        val preferredRef = source?.ref
         PlayerActivity.pending = item
         context.startActivity(
             Intent(context, PlayerActivity::class.java)
                 .putExtra("provider", preferred)
+                .putExtra("ref", preferredRef)
                 .putExtra("event", item.key)
         )
+    }
+
+    fun toggleFavorite(matchKey: String) {
+        favorites = if (matchKey in favorites) favorites - matchKey else favorites + matchKey
+        context.preferences.edit().putStringSet("favorite_channels", favorites).apply()
     }
 
     LaunchedEffect(Unit) {
@@ -147,8 +196,8 @@ internal fun MatchesScreen(
     LaunchedEffect(loading, filter, available) {
         if (!loading && tv && !settings && filter != FeedFilter.CHANNELS) runCatching { focus.requestFocus() }
     }
-    LaunchedEffect(schedule) {
-        if (!loading && schedule.none { it.key == selected }) selected = null
+    LaunchedEffect(feed.fixtures) {
+        if (!loading && feed.fixtures.none { it.key == selected }) selected = null
     }
     BackHandler(searchOpen && !settings && selected == null) {
         searchOpen = false
@@ -156,19 +205,21 @@ internal fun MatchesScreen(
     }
     BackHandler(!searchOpen && filter != FeedFilter.ALL && !settings && selected == null) { filter = FeedFilter.ALL }
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier
             .fillMaxSize()
             .background(Navy)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = if (tv) 40.dp else 16.dp)
+            .windowInsetsPadding(
+                if (tv) WindowInsets.safeDrawing
+                else WindowInsets.statusBars.union(WindowInsets.displayCutout)
+                    .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+            )
     ) {
-        val tabs: @Composable () -> Unit = {
+        val tvTabs: @Composable () -> Unit = {
             Row(
-                Modifier
-                    .then(if (tv) Modifier else Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()))
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(if (tv) 8.dp else 6.dp)
+                Modifier.padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FeedFilter.entries.forEach { tab ->
                     val current = filter == tab
@@ -181,18 +232,13 @@ internal fun MatchesScreen(
                     Box(
                         Modifier
                             .semantics { this.selected = current }
-                            .action(fill = if (tv) Color.Transparent else if (current) Lime else Panel) { filter = tab }
-                            .heightIn(min = if (tv) 38.dp else 42.dp)
-                            .padding(horizontal = if (tv) 14.dp else 13.dp),
+                            .action(fill = Color.Transparent) { filter = tab }
+                            .heightIn(min = 38.dp)
+                            .padding(horizontal = 14.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Label(
-                            text,
-                            if (tv) 16 else 14,
-                            if (current) (if (tv) White else Navy) else Muted,
-                            FontWeight.Bold
-                        )
-                        if (tv && current) {
+                        Label(text, 16, if (current) White else Muted, FontWeight.Bold)
+                        if (current) {
                             Box(Modifier.align(Alignment.BottomCenter).width(42.dp).height(3.dp).background(Lime, Pill))
                         }
                     }
@@ -202,7 +248,10 @@ internal fun MatchesScreen(
 
         // Top Bar
         Row(
-            Modifier.fillMaxWidth().height(if (tv) 72.dp else 58.dp),
+            Modifier
+                .fillMaxWidth()
+                .height(if (tv) 72.dp else 56.dp)
+                .padding(horizontal = sidePad),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -217,7 +266,7 @@ internal fun MatchesScreen(
             }
             Spacer(Modifier.weight(1f))
             if (tv) {
-                tabs()
+                tvTabs()
                 Spacer(Modifier.weight(1f))
                 Label(timeString(now, "HH:mm", ar), 16, Muted, weight = FontWeight.Bold)
                 Spacer(Modifier.width(4.dp))
@@ -236,21 +285,23 @@ internal fun MatchesScreen(
                 retry++
                 onRefresh()
             }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Refresh, tr("Refresh", "تحديث"), tint = White)
+                if (matchRefreshing && feed.fixtures.isNotEmpty()) {
+                    CircularProgressIndicator(Modifier.size(18.dp), color = Lime, strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Default.Refresh, tr("Refresh", "تحديث"), tint = White)
+                }
             }
             Box(Modifier.size(44.dp).action { settings = true }, contentAlignment = Alignment.Center) {
                 Icon(Icons.Default.Settings, tr("Settings", "الإعدادات"), tint = White)
             }
         }
 
-        if (!tv) tabs()
-
         AnimatedVisibility(visible = searchOpen) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = sidePad, vertical = 6.dp),
                 placeholder = { Label(tr("Search teams, leagues, channels…", "ابحث عن فريق أو دوري أو قناة…"), 14, Muted) },
                 leadingIcon = { Icon(Icons.Default.Search, null, tint = Muted) },
                 trailingIcon = if (searchQuery.isNotEmpty()) {
@@ -273,139 +324,200 @@ internal fun MatchesScreen(
             )
         }
 
-        if (filter == FeedFilter.CHANNELS) {
-            Channels(
-                active = active,
-                retry = retry,
-                busy = busy,
-                searchQuery = searchQuery,
-                selectedProviderId = selectedProviderId,
-                onSelectProvider = { selectedProviderId = it },
-                settings = { settings = true },
-                refresh = { retry++; onRefresh() },
-                play = { watch(it) }
-            )
-        } else {
-            // Provider filter strip for Matches
-            if (sources.size > 1 && schedule.isNotEmpty()) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChipPill(
-                        label = tr("All sources (${schedule.size})", "كل المصادر (${schedule.size})"),
-                        selected = selectedProviderId == null
-                    ) { selectedProviderId = null }
-                    sources.forEach { src ->
-                        val activeSrc = selectedProviderId == src.entry.id
-                        FilterChipPill(label = src.entry.name, selected = activeSrc) {
-                            selectedProviderId = if (activeSrc) null else src.entry.id
-                        }
-                    }
-                }
-            }
-
-            if (!loading && !allFailed && feed.failures.isNotEmpty()) {
-                Label(
-                    tr("Unavailable · ", "غير متاح · ") + feed.failures.joinToString(),
-                    13,
-                    Coral,
-                    modifier = Modifier.padding(vertical = 4.dp)
+        // Main content area (weighted so phone bottom nav stays anchored above gesture bar)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (filter == FeedFilter.CHANNELS) {
+                Channels(
+                    active = active,
+                    channelResults = channelResults,
+                    channelsLoading = channelsLoading,
+                    searchQuery = searchQuery,
+                    selectedProviderId = selectedProviderId,
+                    onSelectProvider = { selectedProviderId = it },
+                    favorites = favorites,
+                    onToggleFavorite = ::toggleFavorite,
+                    settings = { settings = true },
+                    refresh = { retry++; onRefresh() },
+                    play = { watch(it) }
                 )
-            }
-
-            LaunchedEffect(filter) { scroll.scrollTo(0) }
-            Column(
-                Modifier.fillMaxWidth().verticalScroll(scroll).padding(vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                when {
-                    loading -> CircularProgressIndicator(modifier = Modifier.padding(54.dp), color = Lime)
-                    !available -> {
-                        Spacer(Modifier.height(48.dp))
-                        val title = when {
-                            sources.isEmpty() -> tr("No active providers", "لا توجد مصادر مفعلة")
-                            searchQuery.isNotBlank() -> tr("No matching fixtures", "لا توجد مباريات مطابقة")
-                            allFailed -> tr("Matches unavailable", "المباريات غير متاحة")
-                            filter == FeedFilter.LIVE -> tr("No live matches right now", "لا توجد مباريات مباشرة حالياً")
-                            filter == FeedFilter.UPCOMING -> tr("No upcoming matches", "لا توجد مباريات قادمة")
-                            else -> tr("No matches today", "لا توجد مباريات اليوم")
-                        }
-                        Label(title, 22, weight = FontWeight.Bold, center = true)
-                        Label(
-                            when {
-                                searchQuery.isNotBlank() -> tr("Try another team, league, or channel name.", "جرّب اسماً آخر للفريق أو البطولة.")
-                                allFailed -> tr("Check your connection and try again.", "تحقق من اتصالك وحاول مجدداً.")
-                                sources.isEmpty() -> tr("Enable a provider in Settings.", "فعّل أحد المصادر من الإعدادات.")
-                                else -> tr("Check the Channels tab or refresh later.", "تصفح تبويب القنوات أو حدّث لاحقاً.")
-                            },
-                            15,
-                            Muted,
-                            modifier = Modifier.padding(vertical = 14.dp),
-                            lines = 2,
-                            center = true
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Action(tr("Retry", "إعادة المحاولة"), Modifier.focusRequester(focus), primary = true) {
-                                retry++
-                                onRefresh()
-                            }
-                            Action(tr("Channels", "القنوات")) { filter = FeedFilter.CHANNELS }
-                        }
-                    }
-                    else -> {
-                        val featured = games.first()
-                        Box(
-                            Modifier
-                                .onFocusChanged {
-                                    if (tv && it.hasFocus && scroll.value > 0) scope.launch { scroll.animateScrollTo(0) }
-                                }
-                                .focusGroup()
-                        ) {
-                            Hero(
-                                game = featured,
-                                focus = focus,
-                                watch = { watch(featured) },
-                                details = { selected = featured.key }
-                            )
-                        }
-                        val rest = games.drop(1)
-                        val groups = if (tv) listOf(rest) else listOf(rest.filter { it.live }, rest.filterNot { it.live })
-                        for (list in groups.filter { it.isNotEmpty() }) {
+            } else {
+                val matchesContent: @Composable () -> Unit = {
+                    Column(Modifier.fillMaxSize()) {
+                        // Compact phone sub-filter pills (All / Live / Upcoming) + active schedule hint
+                        if (!tv) {
                             Row(
-                                Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp),
+                                Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = sidePad, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val heading = when {
-                                    tv -> tr("More matches", "مباريات أخرى")
-                                    list.first().live -> tr("Also live", "مباشر أيضاً")
-                                    else -> tr("Coming up", "المباريات القادمة")
-                                }
-                                Label(heading, if (tv) 20 else 18, weight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                Label(tr("Today, ", "اليوم، ") + timeString(now, "d MMM", ar), 12, Muted)
-                            }
-                            val cols = if (tv) 3 else 1
-                            for (row in list.chunked(cols)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    row.forEach { game ->
-                                        key(game.key) {
-                                            MatchCard(game, now, Modifier.weight(1f)) {
-                                                if (game.live && game.broadcasts.isNotEmpty()) watch(game) else selected = game.key
-                                            }
-                                        }
-                                    }
-                                    if (cols > 1) repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
-                                }
-                                Spacer(Modifier.height(if (tv) 18.dp else 12.dp))
+                                FilterChipPill(
+                                    label = tr("All (${schedule.size})", "الكل (${schedule.size})"),
+                                    selected = filter == FeedFilter.ALL
+                                ) { filter = FeedFilter.ALL }
+                                FilterChipPill(
+                                    label = if (liveCount > 0) tr("Live ($liveCount)", "مباشر ($liveCount)") else tr("Live", "مباشر"),
+                                    selected = filter == FeedFilter.LIVE
+                                ) { filter = FeedFilter.LIVE }
+                                FilterChipPill(
+                                    label = tr("Upcoming", "القادمة"),
+                                    selected = filter == FeedFilter.UPCOMING
+                                ) { filter = FeedFilter.UPCOMING }
                             }
                         }
-                        Spacer(Modifier.height(22.dp))
+
+                        if (scheduleSelection.fellBack && scheduleSelection.activeProviderId != null) {
+                            val activeName = report.installed.find { it.entry.id == scheduleSelection.activeProviderId }?.entry?.name
+                                ?: scheduleSelection.activeProviderId
+                            Label(
+                                tr(
+                                    "Showing $activeName schedule (primary has no events right now)",
+                                    "يُعرض جدول $activeName (لا توجد مباريات في المصدر الأساسي حالياً)"
+                                ),
+                                12,
+                                Muted,
+                                modifier = Modifier.padding(horizontal = sidePad, vertical = 2.dp)
+                            )
+                        }
+
+                        if (!loading && !allFailed && feed.failures.isNotEmpty()) {
+                            Label(
+                                tr("Unavailable · ", "غير متاح · ") + feed.failures.joinToString(),
+                                13,
+                                Coral,
+                                modifier = Modifier.padding(horizontal = sidePad, vertical = 4.dp)
+                            )
+                        }
+
+                        LaunchedEffect(filter) { scroll.scrollTo(0) }
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(scroll)
+                                .padding(horizontal = sidePad, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            when {
+                                loading -> CircularProgressIndicator(modifier = Modifier.padding(54.dp), color = Lime)
+                                !available -> {
+                                    Spacer(Modifier.height(48.dp))
+                                    val title = when {
+                                        sources.isEmpty() -> tr("No active providers", "لا توجد مصادر مفعلة")
+                                        searchQuery.isNotBlank() -> tr("No matching fixtures", "لا توجد مباريات مطابقة")
+                                        allFailed -> tr("Matches unavailable", "المباريات غير متاحة")
+                                        filter == FeedFilter.LIVE -> tr("No live matches right now", "لا توجد مباريات مباشرة حالياً")
+                                        filter == FeedFilter.UPCOMING -> tr("No upcoming matches", "لا توجد مباريات قادمة")
+                                        else -> tr("No matches today", "لا توجد مباريات اليوم")
+                                    }
+                                    Label(title, 22, weight = FontWeight.Bold, center = true)
+                                    Label(
+                                        when {
+                                            searchQuery.isNotBlank() -> tr("Try another team, league, or channel name.", "جرّب اسماً آخر للفريق أو البطولة.")
+                                            allFailed -> tr("Check your connection and try again.", "تحقق من اتصالك وحاول مجدداً.")
+                                            sources.isEmpty() -> tr("Enable a provider in Settings.", "فعّل أحد المصادر من الإعدادات.")
+                                            else -> tr("Check the Channels tab or refresh later.", "تصفح تبويب القنوات أو حدّث لاحقاً.")
+                                        },
+                                        15,
+                                        Muted,
+                                        modifier = Modifier.padding(vertical = 14.dp),
+                                        lines = 2,
+                                        center = true
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Action(tr("Retry", "إعادة المحاولة"), Modifier.focusRequester(focus), primary = true) {
+                                            retry++
+                                            onRefresh()
+                                        }
+                                        Action(tr("Channels", "القنوات")) { filter = FeedFilter.CHANNELS }
+                                    }
+                                }
+                                else -> {
+                                    val featured = enrichFixtureWithChannels(games.first(), allStations)
+                                    Box(
+                                        Modifier
+                                            .onFocusChanged {
+                                                if (tv && it.hasFocus && scroll.value > 0) scope.launch { scroll.animateScrollTo(0) }
+                                            }
+                                            .focusGroup()
+                                    ) {
+                                        Hero(
+                                            game = featured,
+                                            now = now,
+                                            focus = focus,
+                                            watch = {
+                                                if (featured.broadcasts.size > 1) selected = featured.key
+                                                else watch(featured)
+                                            },
+                                            details = { selected = featured.key }
+                                        )
+                                    }
+                                    val rest = games.drop(1)
+                                    val groups = if (tv) listOf(rest) else listOf(rest.filter { it.live }, rest.filterNot { it.live })
+                                    for (list in groups.filter { it.isNotEmpty() }) {
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            val heading = when {
+                                                tv -> tr("More matches", "مباريات أخرى")
+                                                list.first().live -> tr("Also live", "مباشر أيضاً")
+                                                else -> tr("Coming up", "المباريات القادمة")
+                                            }
+                                            Label(heading, if (tv) 20 else 18, weight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                            Label(tr("Today, ", "اليوم، ") + timeString(now, "d MMM", ar), 12, Muted)
+                                        }
+                                        val cols = if (tv) 3 else 1
+                                        for (row in list.chunked(cols)) {
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                                row.forEach { rawGame ->
+                                                    key(rawGame.key) {
+                                                        val enriched = remember(rawGame, allStations) {
+                                                            enrichFixtureWithChannels(rawGame, allStations)
+                                                        }
+                                                        MatchCard(enriched, now, Modifier.weight(1f)) {
+                                                            selected = rawGame.key
+                                                        }
+                                                    }
+                                                }
+                                                if (cols > 1) repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
+                                            }
+                                            Spacer(Modifier.height(if (tv) 18.dp else 12.dp))
+                                        }
+                                    }
+                                    Spacer(Modifier.height(22.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (tv) {
+                    matchesContent()
+                } else {
+                    PullToRefreshBox(
+                        isRefreshing = matchRefreshing && feed.fixtures.isNotEmpty(),
+                        onRefresh = {
+                            retry++
+                            onRefresh()
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        matchesContent()
                     }
                 }
             }
+        }
+
+        // Sleek phone bottom navigation bar (replaces stacked Matches/Channels/Filter bars)
+        if (!tv) {
+            PhoneBottomNav(
+                onChannels = filter == FeedFilter.CHANNELS,
+                liveCount = liveCount,
+                selectMatches = { if (filter == FeedFilter.CHANNELS) filter = FeedFilter.ALL },
+                selectChannels = { filter = FeedFilter.CHANNELS }
+            )
         }
     }
 
@@ -425,13 +537,24 @@ internal fun MatchesScreen(
             toggle = { id ->
                 disabled = if (id in disabled) disabled - id else disabled + id
                 context.preferences.edit().putStringSet("disabled", disabled).apply()
+            },
+            scheduleSource = scheduleSource,
+            onScheduleSourceChange = { choice ->
+                scheduleSource = choice
+                context.preferences.edit().putString("schedule_source", choice).apply()
             }
         )
     }
 
-    schedule.firstOrNull { it.key == selected }?.let { game ->
+    feed.fixtures.firstOrNull { it.key == selected }?.let { rawGame ->
+        val game = remember(rawGame, allStations) { enrichFixtureWithChannels(rawGame, allStations) }
         if (game.live && game.broadcasts.isNotEmpty()) {
-            BroadcastPanel(game, null, { selected = null }) { chosen, variant ->
+            BroadcastPanel(
+                game = game,
+                current = null,
+                dismiss = { selected = null },
+                channelsLoading = channelsLoading
+            ) { chosen, variant ->
                 if (variant != null) {
                     context.preferences.edit()
                         .putString("quality", variant.quality)
@@ -454,7 +577,7 @@ internal fun MatchesScreen(
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 8.dp)) {
                         if (game.live) LiveTag(game.match.minute, true)
-                        else Label(kickoff(game, now), 14, Lime, FontWeight.Bold)
+                        else Label(kickoff(game, now), 13, Lime, FontWeight.Bold, center = true)
                         Spacer(Modifier.height(4.dp))
                         Label(game.score(ar), 22, White, FontWeight.Black)
                     }
@@ -464,25 +587,47 @@ internal fun MatchesScreen(
                         Label(game.away(ar), 15, weight = FontWeight.Bold, center = true, lines = 2)
                     }
                 }
-                if (game.league(ar).isNotBlank()) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!game.leagueLogo.isNullOrBlank()) {
-                            TeamCrest(game.leagueLogo, 0, game.league(ar), 22.dp)
+                if (game.league(ar).isNotBlank() || !game.broadcastChannel.isNullOrBlank() || !game.commentary.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Navy,
+                        border = BorderStroke(1.dp, White.copy(alpha = 0.08f))
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (game.league(ar).isNotBlank()) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (!game.leagueLogo.isNullOrBlank()) {
+                                        TeamCrest(game.leagueLogo, 0, game.league(ar), 22.dp)
+                                    }
+                                    Label(game.league(ar), 14, Lime, FontWeight.SemiBold)
+                                }
+                            }
+                            if (!game.broadcastChannel.isNullOrBlank() || !game.commentary.isNullOrBlank()) {
+                                val info = listOfNotNull(game.broadcastChannel, game.commentary).joinToString("  ·  ")
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Default.Tv, null, tint = Muted, modifier = Modifier.size(15.dp))
+                                    Label(info, 13, White)
+                                }
+                            }
                         }
-                        Label(game.league(ar), 15, Lime, FontWeight.SemiBold)
                     }
                 }
-                if (!game.broadcastChannel.isNullOrBlank() || !game.commentary.isNullOrBlank()) {
-                    val info = listOfNotNull(game.broadcastChannel, game.commentary).joinToString("  ·  ")
-                    Label(info, 14, White)
-                }
                 if (game.broadcasts.isNotEmpty()) {
-                    Label(
-                        tr("Broadcast starts around kickoff, or open a source directly.", "يبدأ البث عند انطلاق المباراة، أو يمكنك فتح أحد المصادر الآن."),
-                        14,
-                        Muted,
-                        lines = 3
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Label(
+                            tr("Broadcast starts around kickoff, or open a source directly.", "يبدأ البث عند انطلاق المباراة، أو يمكنك فتح أحد المصادر الآن."),
+                            13,
+                            Muted,
+                            modifier = Modifier.weight(1f),
+                            lines = 3
+                        )
+                        if (channelsLoading) {
+                            CircularProgressIndicator(Modifier.size(16.dp), color = Lime, strokeWidth = 2.dp)
+                        }
+                    }
                     game.broadcasts.forEachIndexed { idx, option ->
                         Action(
                             text = tr("Watch via ", "مشاهدة عبر ") + (option.label ?: option.source.entry.name),
@@ -503,17 +648,92 @@ internal fun MatchesScreen(
             }
         }
     }
+    }
+}
+
+@Composable
+private fun PhoneBottomNav(
+    onChannels: Boolean,
+    liveCount: Int,
+    selectMatches: () -> Unit,
+    selectChannels: () -> Unit
+) {
+    Surface(
+        color = Panel,
+        border = BorderStroke(1.dp, White.copy(alpha = 0.08f))
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            BottomNavItem(
+                icon = Icons.Default.SportsSoccer,
+                label = if (liveCount > 0) tr("Matches ($liveCount)", "المباريات ($liveCount)") else tr("Matches", "المباريات"),
+                selected = !onChannels,
+                modifier = Modifier.weight(1f),
+                onClick = selectMatches
+            )
+            BottomNavItem(
+                icon = Icons.Default.LiveTv,
+                label = tr("Channels", "القنوات"),
+                selected = onChannels,
+                modifier = Modifier.weight(1f),
+                onClick = selectChannels
+            )
+        }
+    }
+}
+
+@Composable
+private fun BottomNavItem(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val tint = if (selected) Navy else Muted
+    Row(
+        modifier
+            .heightIn(min = 44.dp)
+            .action(Pill, if (selected) Lime else Color.Transparent, click = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = tint, modifier = Modifier.size(19.dp))
+        Label(label, 14, tint, FontWeight.Bold)
+    }
 }
 
 internal fun timeString(ms: Long, pattern: String, ar: Boolean) =
     SimpleDateFormat(pattern, if (ar) Locale("ar") else Locale.ENGLISH).format(Date(ms))
+
+internal fun formatCountdown(kickoffMs: Long, now: Long, ar: Boolean): String? {
+    val diff = kickoffMs - now
+    if (diff <= 0L || diff > 24 * 60 * 60_000L) return null
+    val totalMinutes = (diff / 60_000L).toInt()
+    val hours = totalMinutes / 60
+    val mins = totalMinutes % 60
+    return when {
+        totalMinutes < 2 -> if (ar) "الآن تقريباً" else "Starting soon"
+        hours == 0 -> if (ar) "خلال $mins د" else "In ${mins}m"
+        mins == 0 -> if (ar) "خلال $hours س" else "In ${hours}h"
+        else -> if (ar) "خلال $hours س $mins د" else "In ${hours}h ${mins}m"
+    }
+}
 
 @Composable
 private fun kickoff(game: Fixture, now: Long): String {
     val ar = LocalArabic.current
     val start = game.match.kickoffUtc ?: return tr("Time TBC", "لم يحدد")
     val tomorrow = timeString(start, "yyyyMMdd", ar) != timeString(now, "yyyyMMdd", ar)
-    return (if (tomorrow) tr("Tomorrow ", "غداً ") else "") + timeString(start, "HH:mm", ar)
+    val clock = (if (tomorrow) tr("Tomorrow ", "غداً ") else "") + timeString(start, "HH:mm", ar)
+    val rel = formatCountdown(start, now, ar)
+    return if (rel != null) "$rel · $clock" else clock
 }
 
 @Composable
@@ -543,6 +763,7 @@ internal fun LiveTag(minute: Int?, large: Boolean = false) {
 @Composable
 private fun Hero(
     game: Fixture,
+    now: Long,
     focus: FocusRequester,
     watch: () -> Unit,
     details: () -> Unit
@@ -561,11 +782,11 @@ private fun Hero(
             Modifier
                 .matchParentSize()
                 .pointerInput(game) {
-                    detectTapGestures { if (game.live && game.broadcasts.isNotEmpty()) watch() else details() }
+                    detectTapGestures { details() }
                 }
         )
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = if (tv) 24.dp else 14.dp, vertical = if (tv) 14.dp else 14.dp),
+            Modifier.fillMaxWidth().padding(horizontal = if (tv) 24.dp else 14.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
@@ -582,9 +803,10 @@ private fun Hero(
                 Label(game.league(ar).ifBlank { tr("Featured Match", "مباراة مميزة") }, 14, White, FontWeight.Bold)
                 if (game.broadcasts.isNotEmpty()) {
                     Spacer(Modifier.width(10.dp))
+                    val providers = game.broadcasts.map { it.source.entry.name }.distinct()
                     SourceBadgePill(
-                        game.broadcasts.joinToString(" · ") { it.source.entry.name },
-                        highlighted = game.broadcasts.size > 1
+                        if (providers.size > 1) "${providers.first()} +${providers.size - 1}" else providers.first(),
+                        highlighted = providers.size > 1
                     )
                 }
             }
@@ -612,7 +834,12 @@ private fun Hero(
                             Spacer(Modifier.height(4.dp))
                             Label(game.score(ar), if (tv) 48 else 32, weight = FontWeight.Black, center = true)
                         } else {
-                            Label(tr("Kickoff", "تبدأ الساعة"), 12, Muted)
+                            Label(
+                                score.kickoffUtc?.let { formatCountdown(it, now, ar) } ?: tr("Kickoff", "تبدأ الساعة"),
+                                12,
+                                Lime,
+                                FontWeight.SemiBold
+                            )
                             Spacer(Modifier.height(2.dp))
                             Label(
                                 score.kickoffUtc?.let { timeString(it, "HH:mm", ar) } ?: tr("TBC", "لم يحدد"),
@@ -631,7 +858,7 @@ private fun Hero(
                 }
             }
 
-            Spacer(Modifier.height(if (tv) 12.dp else 12.dp))
+            Spacer(Modifier.height(12.dp))
 
             Row(
                 Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp),
@@ -639,7 +866,7 @@ private fun Hero(
             ) {
                 if (game.broadcasts.isNotEmpty()) {
                     Action(
-                        text = if (game.live) tr("Watch live", "شاهد الآن") else tr("Open channel", "فتح القناة"),
+                        text = if (game.live) tr("Watch live", "شاهد الآن") else tr("Choose source", "اختر المصدر"),
                         modifier = Modifier.focusRequester(focus),
                         primary = true,
                         icon = { Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp), tint = it) },
@@ -700,14 +927,21 @@ private fun MatchCard(game: Fixture, now: Long, modifier: Modifier, onClick: () 
                     modifier = Modifier.weight(1f)
                 )
                 if (game.broadcasts.isNotEmpty()) {
-                    val badge = if (game.broadcasts.size > 1) {
-                        "${game.broadcasts.first().source.entry.name} +${game.broadcasts.size - 1}"
+                    val providers = game.broadcasts.map { it.source.entry.name }.distinct()
+                    val badge = if (providers.size > 1) {
+                        "${providers.first()} +${providers.size - 1}"
                     } else {
-                        game.broadcasts.first().source.entry.name
+                        providers.first()
                     }
-                    SourceBadgePill(badge, highlighted = game.broadcasts.size > 1)
+                    SourceBadgePill(badge, highlighted = providers.size > 1)
                 }
-                if (game.live) LiveTag(score.minute) else Label(kickoff(game, now), 12, White, FontWeight.Bold)
+                if (game.live) LiveTag(score.minute)
+                else Label(
+                    score.kickoffUtc?.let { timeString(it, "HH:mm", ar) } ?: tr("TBC", "لم يحدد"),
+                    12,
+                    White,
+                    FontWeight.Bold
+                )
             }
 
             // Middle Scoreboard (Home vs Away with real crests)
@@ -735,7 +969,8 @@ private fun MatchCard(game: Fixture, now: Long, modifier: Modifier, onClick: () 
                             center = true
                         )
                         if (!game.live) {
-                            Label(tr("Upcoming", "قادمة"), 11, Muted)
+                            val rel = score.kickoffUtc?.let { formatCountdown(it, now, ar) }
+                            Label(rel ?: tr("Upcoming", "قادمة"), 11, Muted, center = true)
                         }
                     }
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {

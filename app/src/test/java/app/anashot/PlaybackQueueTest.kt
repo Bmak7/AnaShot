@@ -107,4 +107,18 @@ class PlaybackQueueTest {
         val second = queue.next(Failure.EXPIRED) { listOf(live, other) }
         assertEquals(other, second?.stream)
     }
+
+    @Test fun deadProviderRotatesToBackupBeforeBurningFullBudget() = runBlocking {
+        val brokenA = List(10) { live.copy(url = "https://a.example/$it.m3u8") }
+        val chosen = mutableListOf<String>()
+        var lastFailure: Failure? = null
+        repeat(4) {
+            val pick = queue.next(lastFailure) { bCast ->
+                if (bCast == a) brokenA else listOf(other)
+            }
+            if (pick != null) chosen += pick.broadcast.source.entry.id
+            lastFailure = Failure.UNPLAYABLE
+        }
+        assertEquals(listOf("a", "a", "a", "b"), chosen)
+    }
 }
