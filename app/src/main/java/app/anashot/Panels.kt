@@ -122,11 +122,11 @@ internal fun SettingsPanel(
         )
         if (LocalTv.current) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 
-        Label(tr("Match schedule source", "مصدر جدول المباريات"), 14, Muted)
+        Label(tr("Match schedule", "جدول المباريات"), 14, Muted)
         Label(
             tr(
-                "Uses one primary schedule to avoid duplicate cards. Tapping any match still shows all providers carrying that channel.",
-                "يستخدم مصدراً أساسياً لمنع تكرار المباريات. عند فتح أي مباراة ستظهر جميع المصادر الناقلة للقناة."
+                "Pick your main match list. Opening any match still shows all available providers.",
+                "اختر القائمة الأساسية للمباريات. عند فتح أي مباراة ستظهر جميع المصادر الناقلة."
             ),
             12,
             Muted,
@@ -137,13 +137,13 @@ internal fun SettingsPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             val scheduleOptions = listOf(
-                "yacine" to tr("YacineTV (Primary)", "YacineTV (أساسي)"),
+                "yacine" to "YacineTV",
                 "oscar" to "OS TV",
                 "genraltv" to "GENRAL TV",
-                "all" to tr("All (Merged)", "الكل (مدمج)")
+                "all" to tr("All", "الكل")
             )
             scheduleOptions.forEach { (id, label) ->
-                FilterChipPill(label = label, selected = scheduleSource == id) {
+                FilterChipPill(label = label, selected = scheduleSource == id, compact = true) {
                     onScheduleSourceChange(id)
                 }
             }
@@ -155,9 +155,9 @@ internal fun SettingsPanel(
             val url = urls[entry.id].orEmpty()
             val configurable = provider is ConfigurableFeed
             val statusText = when {
-                !enabled -> tr("Disabled", "متوقف")
-                url.isNotBlank() -> tr("Custom endpoint · v${entry.version}", "رابط مخصص · v${entry.version}")
-                else -> tr("Auto discovery · v${entry.version}", "تحديث تلقائي · v${entry.version}")
+                !enabled -> tr("Off", "متوقف")
+                url.isNotBlank() -> tr("Custom link", "رابط مخصص")
+                else -> tr("Active", "نشط")
             }
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -170,7 +170,7 @@ internal fun SettingsPanel(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Label(entry.name, 17, White, FontWeight.Bold)
+                            Label(entry.name, 16, White, FontWeight.Bold)
                             Label(statusText, 12, if (enabled) Lime else Muted)
                         }
                         Action(if (enabled) tr("On", "مفعّل") else tr("Off", "متوقف"), primary = enabled) {
@@ -181,8 +181,8 @@ internal fun SettingsPanel(
                         var editing by remember(entry.id) { mutableStateOf(false) }
                         if (!editing) {
                             Action(
-                                if (url.isNotBlank()) tr("Edit endpoint override", "تعديل الرابط المخصص")
-                                else tr("Configure", "إعداد متقدم"),
+                                if (url.isNotBlank()) tr("Edit custom link", "تعديل الرابط المخصص")
+                                else tr("Custom link", "رابط مخصص"),
                                 Modifier.fillMaxWidth()
                             ) { editing = true }
                         } else {
@@ -192,12 +192,12 @@ internal fun SettingsPanel(
                                 parsed.password.isEmpty() && parsed.query == null && parsed.fragment == null
                             Label(
                                 tr(
-                                    "Optional: override the automatic API endpoint with a custom HTTPS base URL. Leave blank for automatic discovery.",
-                                    "اختياري: استبدال الرابط التلقائي برابط HTTPS مخصص. اتركه فارغاً للاكتشاف التلقائي."
+                                    "Optional HTTPS link. Leave blank to use the default address.",
+                                    "رابط HTTPS اختياري. اتركه فارغاً لاستخدام العنوان الافتراضي."
                                 ),
                                 13,
                                 Muted,
-                                lines = 4
+                                lines = 3
                             )
                             OutlinedTextField(
                                 value = text,
@@ -234,18 +234,17 @@ internal fun SettingsPanel(
 
 @Composable
 private fun ProviderInfo(report: Report, busy: Boolean, modifier: Modifier, refresh: () -> Unit) {
-    Label(tr("Automatic updates", "التحديثات التلقائية"), 14, Muted)
+    Label(tr("Provider updates", "تحديثات المصادر"), 14, Muted)
     val status = when {
-        busy -> tr("Checking for provider updates…", "جارٍ البحث عن تحديثات المصادر…")
-        report.message == "Catalog unavailable" -> tr("Using cached providers (GitHub offline)", "استخدام المصادر المخزنة")
-        report.message == "Up to date" -> tr("All providers are up to date", "جميع المصادر محدثة")
+        busy -> tr("Checking for updates…", "جارٍ البحث عن تحديثات…")
+        report.message == "Catalog unavailable" -> tr("Offline — using saved providers", "دون اتصال — استخدام المصادر المحفوظة")
+        report.message == "Up to date" -> tr("All providers are up to date", "جميع المصادر محدّثة")
         report.message.startsWith("Catalog ") && report.message.endsWith(" ready") ->
-            tr(report.message, "المصادر جاهزة ومحدثة")
-        report.message == "Saved providers" -> tr("Providers loaded", "تم تحميل المصادر")
-        else -> tr(report.message, "تعذر تحديث بعض المصادر")
+            tr("All providers are up to date", "جميع المصادر محدّثة")
+        report.message == "Saved providers" -> tr("Providers ready", "المصادر جاهزة")
+        else -> tr("Could not check updates right now", "تعذر التحقق من التحديثات حالياً")
     }
     Label(status, 14, White, lines = 3)
-    if (BuildConfig.LAB) report.installed.forEach { Label("${it.entry.name}  ·  v${it.entry.version}", 14, Lime) }
     Action(tr("Check for updates", "البحث عن تحديثات"), modifier, onClick = refresh)
 }
 
@@ -279,11 +278,18 @@ internal fun BroadcastPanel(
 ) {
     val ar = LocalArabic.current
     val prefs = LocalContext.current.preferences
-    val active = current ?: game.broadcasts.firstOrNull {
-        it.source.entry.id == prefs.getString("provider", null)
-    } ?: game.broadcasts.first()
+    // Deduplicate to one clean row per provider, selecting each provider's highest quality broadcast.
+    val providerOptions = remember(game.broadcasts) {
+        game.broadcasts
+            .groupBy { it.source.entry.id }
+            .values
+            .map { group -> group.maxBy { it.qualityRank } }
+    }
+    val activeProviderId = current?.source?.entry?.id
+        ?: prefs.getString("provider", null)?.takeIf { pid -> providerOptions.any { it.source.entry.id == pid } }
+        ?: providerOptions.firstOrNull()?.source?.entry?.id
     val focus = remember { FocusRequester() }
-    Sheet(tr("Choose source", "اختر المصدر"), dismiss) {
+    Sheet(tr("Choose provider", "اختر المصدر"), dismiss) {
         if (!game.isChannel && (game.home(ar).isNotBlank() || !game.broadcastChannel.isNullOrBlank())) {
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -306,15 +312,20 @@ internal fun BroadcastPanel(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Label(tr("Available sources (${game.broadcasts.size})", "المصادر المتاحة (${game.broadcasts.size})"), 13, Muted, modifier = Modifier.weight(1f))
+            Label(
+                tr("Providers (${providerOptions.size})", "المصادر (${providerOptions.size})"),
+                13,
+                Muted,
+                modifier = Modifier.weight(1f)
+            )
             if (channelsLoading) {
-                Label(tr("Finding more…", "جارٍ البحث عن المزيد…"), 12, Lime)
+                Label(tr("Finding more…", "جارٍ البحث…"), 12, Lime)
             }
         }
-        for (option in game.broadcasts) {
-            val selected = active == option
+        for (option in providerOptions) {
+            val selected = option.source.entry.id == activeProviderId
             Action(
-                text = option.label ?: option.source.entry.name,
+                text = option.source.entry.name,
                 modifier = Modifier.fillMaxWidth().then(if (selected) Modifier.focusRequester(focus) else Modifier),
                 primary = selected,
                 icon = if (selected) ({ Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = it) }) else null
@@ -323,21 +334,7 @@ internal fun BroadcastPanel(
                 choose(option, null)
             }
         }
-        if (selection != null && selection.variants.size > 1 && current != null) {
-            Label(tr("Streams & quality", "الجودة والتعليق"), 13, Muted)
-            for (variant in selection.variants) {
-                val isSelected = selection.stream.variant == variant
-                Action(
-                    text = variant.title().ifBlank { tr("Auto", "تلقائي") },
-                    modifier = Modifier.fillMaxWidth(),
-                    primary = isSelected,
-                    icon = if (isSelected) ({ Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = it) }) else null
-                ) {
-                    choose(current, variant)
-                }
-            }
-        }
-        if (LocalTv.current) LaunchedEffect(active) { runCatching { focus.requestFocus() } }
+        if (LocalTv.current) LaunchedEffect(activeProviderId) { runCatching { focus.requestFocus() } }
     }
 }
 

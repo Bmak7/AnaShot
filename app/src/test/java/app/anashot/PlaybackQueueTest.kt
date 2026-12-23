@@ -121,4 +121,19 @@ class PlaybackQueueTest {
         }
         assertEquals(listOf("a", "a", "a", "b"), chosen)
     }
+
+    @Test fun failoverRotatesAcrossProvidersBeforeLowerQualityMirrors() = runBlocking {
+        val y1080 = handle("yacine", "c1080").copy(qualityLabel = "1080p", qualityRank = 5)
+        val y720 = handle("yacine", "c720").copy(qualityLabel = "720p", qualityRank = 4)
+        val y360 = handle("yacine", "c360").copy(qualityLabel = "360p", qualityRank = 2)
+        val o720 = handle("oscar", "o720").copy(qualityLabel = "720p", qualityRank = 4)
+        val o1080 = handle("oscar", "o1080").copy(qualityLabel = "1080p", qualityRank = 5)
+        val g720 = handle("genraltv", "g720").copy(qualityLabel = "720p", qualityRank = 4)
+
+        val ordered = orderFailoverBroadcasts(listOf(y1080, y720, y360, o720, o1080, g720), y1080)
+        assertEquals(
+            listOf("c1080", "o1080", "g720", "y720", "o720", "y360").map { it.replace("y720", "c720").replace("y360", "c360") },
+            ordered.map { it.ref }
+        )
+    }
 }

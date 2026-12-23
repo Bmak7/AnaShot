@@ -297,7 +297,73 @@ internal fun TeamCrest(
     }
 }
 
-/** Loads a TV channel logo inside a crisp tile, gracefully falling back to channel monogram. */
+private enum class LogoPlate { DARK, LIGHT, NONE }
+
+/**
+ * Inspects a loaded drawable to pick a high-contrast, edge-to-edge logo plate:
+ * - Opaque square images (baked-in background, e.g. beIN white cards) -> NONE (full-bleed).
+ * - Transparent PNGs containing bright/white ink (Alkass, AD Sports, ON Sport's white "sport") -> DARK (`PanelAlt`).
+ * - Truly dark transparent PNGs (no significant white ink) -> LIGHT (`#F4F6FA`).
+ */
+private fun detectLogoPlate(drawable: android.graphics.drawable.Drawable): LogoPlate {
+    return runCatching {
+        val sampleSize = 20
+        val savedBounds = drawable.copyBounds()
+        val bmp = android.graphics.Bitmap.createBitmap(
+            sampleSize,
+            sampleSize,
+            android.graphics.Bitmap.Config.ARGB_8888
+        )
+        try {
+            val canvas = android.graphics.Canvas(bmp)
+            drawable.setBounds(0, 0, sampleSize, sampleSize)
+            drawable.draw(canvas)
+            var transparentCount = 0
+            var visibleCount = 0
+            var brightWhiteCount = 0
+            var lumSum = 0.0
+            for (y in 0 until sampleSize) {
+                for (x in 0 until sampleSize) {
+                    val c = bmp.getPixel(x, y)
+                    val a = (c ushr 24) and 0xFF
+                    if (a < 100) {
+                        transparentCount++
+                        continue
+                    }
+                    val r = ((c ushr 16) and 0xFF) / 255.0
+                    val g = ((c ushr 8) and 0xFF) / 255.0
+                    val b = (c and 0xFF) / 255.0
+                    val lum = 0.299 * r + 0.587 * g + 0.114 * b
+                    lumSum += lum
+                    if (lum >= 0.80) brightWhiteCount++
+                    visibleCount++
+                }
+            }
+            val total = sampleSize * sampleSize
+            if (visibleCount == 0) return@runCatching LogoPlate.DARK
+            // Mostly opaque artwork already has its own background: match corner luminance so wide logos stay uncropped.
+            if (transparentCount < total * 0.08) {
+                val corner = bmp.getPixel(1, 1)
+                val ca = (corner ushr 24) and 0xFF
+                if (ca < 100) return@runCatching LogoPlate.DARK
+                val cr = ((corner ushr 16) and 0xFF) / 255.0
+                val cg = ((corner ushr 8) and 0xFF) / 255.0
+                val cb = (corner and 0xFF) / 255.0
+                val cLum = 0.299 * cr + 0.587 * cg + 0.114 * cb
+                return@runCatching if (cLum >= 0.72) LogoPlate.LIGHT else LogoPlate.NONE
+            }
+            val whiteRatio = brightWhiteCount.toDouble() / visibleCount
+            val avgLum = lumSum / visibleCount
+            // If any meaningful part of a transparent logo is white/very light, keep it on dark PanelAlt
+            if (whiteRatio >= 0.12 || avgLum >= 0.45) LogoPlate.DARK else LogoPlate.LIGHT
+        } finally {
+            drawable.bounds = savedBounds
+            bmp.recycle()
+        }
+    }.getOrDefault(LogoPlate.DARK)
+}
+
+/** Loads a TV channel logo filling its rounded tile tightly with smart contrast backing. */
 @Composable
 internal fun ChannelLogo(
     imageUrl: String?,
@@ -308,52 +374,107 @@ internal fun ChannelLogo(
     val cleanUrl = imageUrl?.trim()?.takeIf { it.startsWith("http") }
     val monogram = name.split(" ").filter { it.isNotBlank() }.take(2)
         .mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").ifBlank { "TV" }
+    val shape = RoundedCornerShape(11.dp)
 
     @Composable
     fun Fallback() {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Lime.copy(alpha = 0.12f), RoundedCornerShape(12.dp)),
+                .background(Lime.copy(alpha = 0.12f), shape),
             contentAlignment = Alignment.Center
         ) {
-            Text(monogram, color = Lime, fontWeight = FontWeight.Black, fontSize = (size.value * 0.30f).sp)
+            Text(monogram, color = Lime, fontWeight = FontWeight.Black, fontSize = (size.value * 0.28f).sp)
         }
     }
 
+    if (cleanUrl == null) {
+        Box(
+            modifier
+                .size(size)
+                .clip(shape)
+                .background(PanelAlt)
+                .border(1.dp, White.copy(alpha = 0.08f), shape)
+                .padding(3.dp),
+            contentAlignment = Alignment.Center
+        ) { Fallback() }
+        return
+    }
+
+    val context = LocalContext.current
+    val request = remember(cleanUrl) {
+        ImageRequest.Builder(context)
+            .data(cleanUrl)
+            .addHeader("User-Agent", "okhttp/4.12.0")
+            .allowHardware(false)
+            .crossfade(true)
+            .build()
+    }
+    var plate by remember(cleanUrl) { mutableStateOf(LogoPlate.DARK) }
+    var loaded by remember(cleanUrl) { mutableStateOf(false) }
+    val plateColor = when {
+        !loaded -> PanelAlt
+        plate == LogoPlate.LIGHT -> Color(0xFFF4F6FA)
+        plate == LogoPlate.NONE -> Color.Transparent
+        else -> PanelAlt
+    }
+    val innerPad = when {
+        !loaded -> 3.dp
+        plate == LogoPlate.NONE -> 0.dp
+        else -> 1.dp
+    }
     Box(
         modifier
             .size(size)
-            .clip(RoundedCornerShape(12.dp))
-            .background(PanelAlt)
-            .border(1.dp, White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-            .padding(6.dp),
+            .clip(shape)
+            .background(plateColor)
+            .border(1.dp, White.copy(alpha = if (loaded && plate == LogoPlate.LIGHT) 0.16f else 0.08f), shape)
+            .padding(innerPad),
         contentAlignment = Alignment.Center
     ) {
-        if (cleanUrl == null) {
-            Fallback()
-        } else {
-            val context = LocalContext.current
-            val request = remember(cleanUrl) {
-                ImageRequest.Builder(context)
-                    .data(cleanUrl)
-                    .addHeader("User-Agent", "okhttp/4.12.0")
-                    .crossfade(true)
-                    .build()
-            }
-            SubcomposeAsyncImage(
-                model = request,
-                contentDescription = name,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                when (painter.state) {
-                    is AsyncImagePainter.State.Success -> SubcomposeAsyncImageContent()
-                    else -> Fallback()
+        SubcomposeAsyncImage(
+            model = request,
+            contentDescription = name,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize(),
+            onState = { state ->
+                if (state is AsyncImagePainter.State.Success) {
+                    plate = detectLogoPlate(state.result.drawable)
+                    loaded = true
+                } else {
+                    loaded = false
                 }
+            }
+        ) {
+            when (painter.state) {
+                is AsyncImagePainter.State.Success -> SubcomposeAsyncImageContent()
+                else -> Fallback()
             }
         }
     }
+}
+
+@Composable
+internal fun ShimmerBox(
+    modifier: Modifier = Modifier,
+    shape: RoundedCornerShape = RoundedCornerShape(16.dp)
+) {
+    val transition = rememberInfiniteTransition(label = "shimmer")
+    val shift by transition.animateFloat(
+        initialValue = -300f,
+        targetValue = 700f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1050, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmer_shift"
+    )
+    val brush = Brush.linearGradient(
+        colors = listOf(Panel, PanelAlt, Panel),
+        start = Offset(shift, 0f),
+        end = Offset(shift + 280f, 0f)
+    )
+    Box(modifier.clip(shape).background(brush))
 }
 
 @Composable

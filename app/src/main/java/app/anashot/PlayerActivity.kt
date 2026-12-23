@@ -50,14 +50,24 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+internal data class LastPlayed(
+    val fixture: Fixture,
+    val providerId: String,
+    val providerName: String,
+    val ref: String,
+    val qualityLabel: String?
+)
+
 @UnstableApi
 class PlayerActivity : ComponentActivity() {
     companion object {
         // Only one foreground player. Keep provider instances pinned across a registry refresh.
         internal var pending: Fixture? = null
+        internal var lastPlayed by mutableStateOf<LastPlayed?>(null)
     }
 
     private var broadcast by mutableStateOf<Broadcast?>(null)
+    private var sessionVariant by mutableStateOf(Variant(null, null))
     private var selectedStream by mutableStateOf<Selection?>(null)
     private var recovering by mutableStateOf<Failure?>(null)
     private var switched by mutableStateOf(false)
@@ -68,7 +78,7 @@ class PlayerActivity : ComponentActivity() {
     private var playing by mutableStateOf(true)
     private var failed by mutableStateOf(false)
     private var controls by mutableStateOf(true)
-    private var choosing by mutableStateOf(false)
+    private var openMenu by mutableStateOf<PlayerMenu?>(null)
     private var interaction by mutableIntStateOf(0)
     private var wakingKey = 0
     private var settings by mutableStateOf(false)
@@ -163,6 +173,16 @@ class PlayerActivity : ComponentActivity() {
         switched = false
     }
 
+    private fun recordLastPlayed(selected: Broadcast, quality: String?) {
+        lastPlayed = LastPlayed(
+            fixture = game,
+            providerId = selected.source.entry.id,
+            providerName = selected.source.entry.name,
+            ref = selected.ref,
+            qualityLabel = quality
+        )
+    }
+
     private fun startStream() {
         val selected = broadcast ?: return showFailure()
         val player = engine ?: return
@@ -175,8 +195,8 @@ class PlayerActivity : ComponentActivity() {
         recovering = null
         switched = false
         interaction++
-        val preference = Variant(preferences.getString("quality", null), preferences.getString("commentary", null))
-        val queue = PlaybackQueue(game.broadcasts, selected, preference)
+        recordLastPlayed(selected, selected.qualityLabel ?: cleanStreamQuality(sessionVariant.quality))
+        val queue = PlaybackQueue(game.broadcasts, selected, sessionVariant)
         resolution = lifecycleScope.launch {
             LivePlayback(player, queue, onAttempt = { choice, reason ->
                 if (broadcast != choice.broadcast) {
@@ -185,6 +205,10 @@ class PlayerActivity : ComponentActivity() {
                 }
                 broadcast = choice.broadcast
                 selectedStream = choice
+                recordLastPlayed(
+                    choice.broadcast,
+                    choice.broadcast.qualityLabel ?: cleanStreamQuality(choice.stream.quality)
+                )
                 recovering = reason
                 buffering = true
                 interaction++
@@ -290,6 +314,7 @@ class PlayerActivity : ComponentActivity() {
         val ar = LocalArabic.current
         val tv = LocalTv.current
         val player = engine ?: return
+        BackHandler(openMenu != null) { openMenu = null; interaction++ }
         BackHandler(locked) { locked = false; controls = true; interaction++ }
         LaunchedEffect(switched, buffering, selectedStream) {
             if (switched && !buffering) {
@@ -297,8 +322,8 @@ class PlayerActivity : ComponentActivity() {
                 switched = false
             }
         }
-        LaunchedEffect(controls, playing, interaction, failed, choosing, settings, buffering, scrubbing, locked) {
-            if (controls && (playing || locked) && !failed && !choosing && !settings && !buffering && !scrubbing) {
+        LaunchedEffect(controls, playing, interaction, failed, openMenu, settings, buffering, scrubbing, locked) {
+            if (controls && (playing || locked) && !failed && openMenu == null && !settings && !buffering && !scrubbing) {
                 delay(if (locked) 2000 else 5000)
                 controls = false
             }
@@ -326,7 +351,14 @@ class PlayerActivity : ComponentActivity() {
             GestureSurface(
                 locked = locked,
                 player = player,
-                tap = { controls = !controls || failed; interaction++ },
+                tap = {
+                    if (openMenu != null) {
+                        openMenu = null
+                    } else {
+                        controls = !controls || failed
+                    }
+                    interaction++
+                },
                 toggle = ::toggle,
                 move = ::move,
                 brightness = {
@@ -394,131 +426,242 @@ class PlayerActivity : ComponentActivity() {
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                 Label(
                                     game.channel ?: (game.home(ar) + "   " + game.score(ar) + "   " + game.away(ar)),
-                                    if (tv) 21 else 17,
+                                    if (tv) 20 else 16,
                                     White,
                                     FontWeight.Bold
                                 )
                             }
-                            val sub = listOfNotNull(
-                                game.league(ar).takeIf { it.isNotBlank() },
-                                game.broadcastChannel,
-                                game.commentary
-                            ).joinToString("  ·  ")
-                            if (sub.isNotBlank()) Label(sub, 13, Muted)
-                        }
-                        // Quick server/source status pill
-                        val serverCount = selectedStream?.variants?.size ?: game.broadcasts.size
-                        val qualityShort = selectedStream?.stream?.quality?.substringBefore('·')?.trim()
-                        val activeLabel = listOfNotNull(
-                            broadcast?.source?.entry?.name,
-                            qualityShort?.takeIf { it.isNotBlank() }
-                        ).joinToString(" · ")
-                        if (activeLabel.isNotBlank() && !tv) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = White.copy(alpha = 0.10f),
-                                border = BorderStroke(1.dp, Lime.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .widthIn(max = 175.dp)
-                                    .action(Pill, Color.Transparent) { choosing = true }
-                            ) {
-                                Row(
-                                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(Icons.Default.Dns, null, tint = Lime, modifier = Modifier.size(14.dp))
-                                    Label(
-                                        if (serverCount > 1) "$activeLabel ($serverCount)" else activeLabel,
-                                        12,
-                                        White,
-                                        FontWeight.Bold
-                                    )
-                                }
+                            if (!game.isChannel) {
+                                val sub = listOfNotNull(
+                                    game.league(ar).takeIf { it.isNotBlank() },
+                                    game.broadcastChannel,
+                                    game.commentary
+                                ).joinToString("  ·  ")
+                                if (sub.isNotBlank()) Label(sub, 12, Muted)
                             }
                         }
                         PlayerStatusInfo()
                         if (pipSupported) {
-                            ControlButton(tr("Picture in picture", "صورة داخل صورة"), ::minimize) {
-                                Icon(Icons.Default.PictureInPictureAlt, null, Modifier.size(20.dp), tint = White)
+                            ControlButton(tr("Picture in picture", "صورة داخل صورة"), ::minimize, size = 40.dp) {
+                                Icon(Icons.Default.PictureInPictureAlt, null, Modifier.size(18.dp), tint = White)
                             }
                         }
                         if (!tv && !failed) {
                             ControlButton(tr("Lock controls", "قفل التحكم"), {
+                                openMenu = null
                                 locked = true
                                 interaction++
-                            }) { Icon(Icons.Default.Lock, null, Modifier.size(20.dp), tint = White) }
+                            }, size = 40.dp) { Icon(Icons.Default.Lock, null, Modifier.size(18.dp), tint = White) }
                         }
                     }
 
-                    if (!buffering || failed) {
-                        Box(Modifier.align(Alignment.Center)) {
-                            Transport(playing, failed, canSeek, ::toggle, ::move)
+                    val currentBroadcast = broadcast
+                    val currentProviderId = currentBroadcast?.source?.entry?.id
+                    val providerOptions = remember(game.broadcasts, currentProviderId) {
+                        game.broadcasts
+                            .groupBy { it.source.entry.id }
+                            .values
+                            .map { list ->
+                                val best = list.maxBy { it.qualityRank }
+                                PlayerProviderOption(
+                                    providerId = best.source.entry.id,
+                                    name = best.source.entry.name,
+                                    broadcast = best,
+                                    selected = best.source.entry.id == currentProviderId
+                                )
+                            }
+                    }
+                    val nextProviderOption = remember(providerOptions, currentProviderId) {
+                        val idx = providerOptions.indexOfFirst { it.providerId == currentProviderId }
+                        if (providerOptions.size > 1 && idx >= 0) {
+                            providerOptions[(idx + 1) % providerOptions.size]
+                        } else {
+                            providerOptions.firstOrNull { it.providerId != currentProviderId }
                         }
                     }
 
-                    val status = when {
-                        failed -> tr(
-                            "Playback interrupted. Retry or choose another source.",
-                            "توقف البث. أعد المحاولة أو اختر مصدراً آخر."
-                        )
-                        switched -> tr("Switched to ", "تم التبديل إلى ") + broadcast?.source?.entry?.name.orEmpty()
-                        recovering == Failure.EXPIRED -> tr("Refreshing stream…", "جارٍ تحديث رابط البث…")
-                        recovering == Failure.BEHIND_LIVE -> tr("Returning to live…", "جارٍ العودة للبث المباشر…")
-                        recovering != null -> tr("Reconnecting…", "جارٍ إعادة الاتصال…")
-                        else -> null
-                    }
-                    if (status != null) {
+                    // Center: Normal transport when active, OR 1-tap Recovery overlay when stream fails
+                    if (failed) {
                         Column(
-                            Modifier
-                                .align(Alignment.Center)
-                                .offset(y = if (tv) 76.dp else 64.dp),
+                            Modifier.align(Alignment.Center),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Label(
-                                status,
+                                tr("Stream interrupted", "توقف البث مؤقتاً"),
                                 14,
-                                if (failed) Coral else Lime,
+                                Coral,
                                 FontWeight.Bold,
                                 Modifier
+                                    .background(Coral.copy(alpha = 0.16f), Pill)
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                nextProviderOption?.let { nextOpt ->
+                                    Action(
+                                        text = tr("Switch to ${nextOpt.name}", "التبديل إلى ${nextOpt.name}"),
+                                        primary = true
+                                    ) {
+                                        openMenu = null
+                                        preferences.edit().putString("provider", nextOpt.providerId).apply()
+                                        sessionVariant = Variant(null, null)
+                                        broadcast = nextOpt.broadcast
+                                        startStream()
+                                    }
+                                }
+                                Action(
+                                    text = tr("Retry", "إعادة المحاولة"),
+                                    primary = nextProviderOption == null
+                                ) { startStream() }
+                            }
+                        }
+                    } else {
+                        if (!buffering) {
+                            Box(Modifier.align(Alignment.Center)) {
+                                Transport(playing, false, canSeek, ::toggle, ::move)
+                            }
+                        }
+                        val status = when {
+                            switched -> tr("Switched to ", "تم التبديل إلى ") + broadcast?.source?.entry?.name.orEmpty()
+                            recovering == Failure.EXPIRED -> tr("Refreshing stream…", "جارٍ تحديث البث…")
+                            recovering == Failure.BEHIND_LIVE -> tr("Returning to live…", "جارٍ العودة للبث المباشر…")
+                            recovering != null -> tr("Reconnecting…", "جارٍ إعادة الاتصال…")
+                            else -> null
+                        }
+                        if (status != null) {
+                            Label(
+                                status,
+                                13,
+                                Lime,
+                                FontWeight.Bold,
+                                Modifier
+                                    .align(Alignment.Center)
+                                    .offset(y = if (tv) 74.dp else 60.dp)
                                     .background(Navy.copy(alpha = .92f), Pill)
                                     .padding(horizontal = 14.dp, vertical = 6.dp)
                             )
-                            if (failed && game.broadcasts.size > 1) {
-                                Action(
-                                    text = tr("Switch source", "تغيير المصدر"),
-                                    icon = { Icon(Icons.Default.Dns, null, Modifier.size(16.dp), tint = it) }
-                                ) { choosing = true }
-                            }
                         }
                     }
 
-                    val description = broadcast?.let {
-                        listOfNotNull(it.source.entry.name, selectedStream?.stream?.commentary).joinToString("  ·  ")
-                    }.orEmpty()
-                    val quality = if (videoHeight > 0) "${videoHeight}p"
-                    else selectedStream?.stream?.quality?.take(10) ?: tr("Auto", "تلقائي")
+                    val qualityOptions = remember(game.broadcasts, currentBroadcast, selectedStream, videoHeight) {
+                        val siblingQualities = if (currentProviderId != null) {
+                            game.broadcasts
+                                .filter { it.source.entry.id == currentProviderId && !it.qualityLabel.isNullOrBlank() }
+                                .groupBy { it.qualityLabel!! }
+                                .values
+                                .map { group -> group.first() }
+                                .sortedByDescending { it.qualityRank }
+                        } else emptyList()
+
+                        if (siblingQualities.size > 1) {
+                            siblingQualities.map { b ->
+                                PlayerQualityOption(
+                                    label = b.qualityLabel!!,
+                                    rank = b.qualityRank,
+                                    broadcast = b,
+                                    selected = b.ref == currentBroadcast?.ref
+                                )
+                            }
+                        } else {
+                            val activeStreamQ = cleanStreamQuality(selectedStream?.stream?.quality)
+                            selectedStream?.variants.orEmpty()
+                                .mapNotNull { variant ->
+                                    val lbl = cleanStreamQuality(variant.quality) ?: return@mapNotNull null
+                                    Triple(lbl, streamQualityRank(variant.quality), variant)
+                                }
+                                .distinctBy { it.first }
+                                .sortedByDescending { it.second }
+                                .map { (lbl, rank, variant) ->
+                                    PlayerQualityOption(
+                                        label = lbl,
+                                        rank = rank,
+                                        variant = variant,
+                                        selected = lbl == activeStreamQ
+                                    )
+                                }
+                        }
+                    }
+
+                    val activeQualityLabel = broadcast?.qualityLabel
+                        ?: cleanStreamQuality(selectedStream?.stream?.quality)
+                        ?: if (videoHeight > 0) "${videoHeight}p" else ""
+                    val activeProviderLabel = broadcast?.source?.entry?.name.orEmpty()
                     val resizeLabel = when (resize) {
                         1 -> tr("Zoom", "تكبير")
                         2 -> tr("Stretch", "تمديد")
                         else -> tr("Fit", "احتواء")
                     }
-                    Box(Modifier.align(Alignment.BottomCenter)) {
+
+                    Column(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (openMenu == PlayerMenu.QUALITY && qualityOptions.size > 1) {
+                            PlayerMenuPopover(
+                                title = tr("Quality", "الجودة"),
+                                items = qualityOptions.map { it.label to it.selected },
+                                onSelect = { idx ->
+                                    val option = qualityOptions.getOrNull(idx) ?: return@PlayerMenuPopover
+                                    openMenu = null
+                                    interaction++
+                                    val targetBroadcast = option.broadcast
+                                    if (targetBroadcast != null) {
+                                        sessionVariant = Variant(null, null)
+                                        broadcast = targetBroadcast
+                                        startStream()
+                                    } else if (option.variant != null && currentBroadcast != null) {
+                                        sessionVariant = option.variant
+                                        startStream()
+                                    }
+                                },
+                                modifier = Modifier.padding(start = 64.dp)
+                            )
+                        } else if (openMenu == PlayerMenu.PROVIDER && providerOptions.size > 1) {
+                            PlayerMenuPopover(
+                                title = tr("Provider", "المصدر"),
+                                items = providerOptions.map { it.name to it.selected },
+                                onSelect = { idx ->
+                                    val option = providerOptions.getOrNull(idx) ?: return@PlayerMenuPopover
+                                    openMenu = null
+                                    interaction++
+                                    if (option.providerId != currentProviderId) {
+                                        preferences.edit().putString("provider", option.providerId).apply()
+                                        sessionVariant = Variant(null, null)
+                                        broadcast = option.broadcast
+                                        startStream()
+                                    }
+                                },
+                                modifier = Modifier.padding(start = 136.dp)
+                            )
+                        }
+
                         PlaybackBar(
                             player = player,
                             goLive = ::goLive,
-                            source = description,
-                            sources = { choosing = true },
-                            quality = quality,
-                            settings = { settings = true },
+                            qualityLabel = activeQualityLabel,
+                            hasMultipleQualities = qualityOptions.size > 1,
+                            providerLabel = activeProviderLabel,
+                            hasMultipleProviders = providerOptions.size > 1,
+                            openMenu = openMenu,
+                            onToggleMenu = { menu ->
+                                interaction++
+                                openMenu = if (openMenu == menu) null else menu
+                            },
+                            settings = {
+                                openMenu = null
+                                settings = true
+                            },
                             resizeLabel = resizeLabel,
                             cycleResize = {
+                                openMenu = null
                                 resize = (resize + 1) % 3
                                 preferences.edit().putInt("resize", resize).apply()
                                 interaction++
                             }
                         ) {
+                            if (it) openMenu = null
                             scrubbing = it
                             interaction++
                         }
@@ -549,20 +692,6 @@ class PlayerActivity : ComponentActivity() {
                     },
                     pip = if (pipSupported) ::minimize else null
                 ) { settings = false }
-            }
-
-            if (choosing && broadcast != null) {
-                BroadcastPanel(game, broadcast, { choosing = false }, selectedStream) { chosen, variant ->
-                    choosing = false
-                    if (variant != null) {
-                        preferences.edit()
-                            .putString("quality", variant.quality)
-                            .putString("commentary", variant.commentary)
-                            .apply()
-                    }
-                    broadcast = chosen
-                    startStream()
-                }
             }
         }
     }

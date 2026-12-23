@@ -227,14 +227,101 @@ internal fun PlayerStatusInfo(modifier: Modifier = Modifier) {
     }
 }
 
+internal enum class PlayerMenu { QUALITY, PROVIDER }
+
+internal data class PlayerQualityOption(
+    val label: String,
+    val rank: Int,
+    val broadcast: Broadcast? = null,
+    val variant: Variant? = null,
+    val selected: Boolean = false
+)
+
+internal data class PlayerProviderOption(
+    val providerId: String,
+    val name: String,
+    val broadcast: Broadcast,
+    val selected: Boolean
+)
+
+/**
+ * Floating dark-glass popover anchored directly above the bottom player bar.
+ * Compact enough to never block the center of the video in landscape.
+ */
+@Composable
+internal fun PlayerMenuPopover(
+    title: String,
+    items: List<Pair<String, Boolean>>,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val focus = remember { FocusRequester() }
+    val shape = RoundedCornerShape(16.dp)
+    Surface(
+        shape = shape,
+        color = Color(0xF20B111B),
+        border = BorderStroke(1.dp, White.copy(alpha = 0.14f)),
+        shadowElevation = 18.dp,
+        modifier = modifier.widthIn(min = 136.dp, max = 210.dp)
+    ) {
+        Column(
+            Modifier
+                .padding(6.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Label(
+                title.uppercase(Locale.ROOT),
+                10,
+                Dim,
+                FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+            items.forEachIndexed { idx, (label, isSelected) ->
+                val itemShape = RoundedCornerShape(11.dp)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .then(if (isSelected) Modifier.focusRequester(focus) else Modifier)
+                        .action(
+                            shape = itemShape,
+                            fill = if (isSelected) Lime.copy(alpha = 0.14f) else Color.Transparent
+                        ) { onSelect(idx) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Label(
+                        label,
+                        13,
+                        if (isSelected) Lime else White,
+                        FontWeight.Bold,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isSelected) {
+                        Spacer(Modifier.width(10.dp))
+                        Icon(Icons.Default.Check, null, tint = Lime, modifier = Modifier.size(15.dp))
+                    }
+                }
+            }
+        }
+    }
+    if (LocalTv.current) {
+        LaunchedEffect(items) { runCatching { focus.requestFocus() } }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PlaybackBar(
     player: Player,
     goLive: () -> Unit,
-    source: String,
-    sources: () -> Unit,
-    quality: String,
+    qualityLabel: String,
+    hasMultipleQualities: Boolean,
+    providerLabel: String,
+    hasMultipleProviders: Boolean,
+    openMenu: PlayerMenu?,
+    onToggleMenu: (PlayerMenu) -> Unit,
     settings: () -> Unit,
     resizeLabel: String,
     cycleResize: () -> Unit,
@@ -260,13 +347,13 @@ internal fun PlaybackBar(
             val bufFrac = (buffered.toFloat() / timeline.edge.coerceAtLeast(1L)).coerceIn(0f, 1f)
             val label = tr("Seek in broadcast", "التنقل في البث")
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(if (tv) 32.dp else 38.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(if (tv) 28.dp else 30.dp)) {
                     if (lag > 1500 || !timeline.live || drag != null) {
-                        Label(if (timeline.live) "−" + elapsed(lag, ar) else elapsed(pos, ar), 13, White, FontWeight.Bold)
+                        Label(if (timeline.live) "−" + elapsed(lag, ar) else elapsed(pos, ar), 12, White, FontWeight.Bold)
                         Spacer(Modifier.width(10.dp))
                     }
                     if (tv) {
-                        Box(Modifier.weight(1f).height(5.dp).clip(Pill).background(White.copy(.24f))) {
+                        Box(Modifier.weight(1f).height(4.dp).clip(Pill).background(White.copy(.24f))) {
                             Box(Modifier.fillMaxWidth(bufFrac).fillMaxHeight().background(White.copy(.42f), Pill))
                             Box(Modifier.fillMaxWidth(pos.toFloat() / timeline.edge).fillMaxHeight().background(Lime, Pill))
                         }
@@ -288,9 +375,9 @@ internal fun PlaybackBar(
                                 activeTrackColor = Lime,
                                 inactiveTrackColor = White.copy(.26f)
                             ),
-                            thumb = { Box(Modifier.size(14.dp).background(Lime, CircleShape)) },
+                            thumb = { Box(Modifier.size(12.dp).background(Lime, CircleShape)) },
                             track = { state ->
-                                Box(Modifier.fillMaxWidth().height(5.dp).clip(Pill).background(White.copy(.24f))) {
+                                Box(Modifier.fillMaxWidth().height(3.5.dp).clip(Pill).background(White.copy(.24f))) {
                                     Box(Modifier.fillMaxWidth(bufFrac).fillMaxHeight().background(White.copy(.38f), Pill))
                                     Box(Modifier.fillMaxWidth(state.value).fillMaxHeight().background(Lime, Pill))
                                 }
@@ -305,29 +392,96 @@ internal fun PlaybackBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Left: LIVE / Go live + Smart Quality + Smart Provider
             Row(
-                Modifier
-                    .height(44.dp)
-                    .border(1.dp, White.copy(alpha = 0.14f), Pill)
-                    .action(Pill, glass, click = goLive)
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
+                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                PulsingDot(Coral, 8.dp)
-                Spacer(Modifier.width(7.dp))
-                Label(
-                    if (timeline.live && timeline.behind <= 1500) tr("LIVE", "مباشر") else tr("Go live", "البث المباشر"),
-                    13,
-                    White,
-                    FontWeight.Black
-                )
+                val atLiveEdge = timeline.live && timeline.behind <= 1500
+                Row(
+                    Modifier
+                        .height(36.dp)
+                        .border(1.dp, White.copy(alpha = 0.13f), Pill)
+                        .action(Pill, glass, click = goLive)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PulsingDot(if (atLiveEdge || !timeline.enabled) Coral else Muted, 7.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Label(
+                        if (atLiveEdge || !timeline.enabled) tr("LIVE", "مباشر") else tr("Go live", "مباشر"),
+                        12,
+                        White,
+                        FontWeight.Bold
+                    )
+                }
+
+                if (qualityLabel.isNotBlank()) {
+                    val qualOpen = openMenu == PlayerMenu.QUALITY
+                    val bg = if (qualOpen) Lime else glass
+                    val fg = if (qualOpen) Navy else if (hasMultipleQualities) White else White.copy(alpha = 0.78f)
+                    Row(
+                        Modifier
+                            .height(36.dp)
+                            .border(1.dp, if (qualOpen) Lime else White.copy(alpha = 0.13f), Pill)
+                            .then(
+                                if (hasMultipleQualities) Modifier.action(Pill, bg) { onToggleMenu(PlayerMenu.QUALITY) }
+                                else Modifier.clip(Pill).background(bg)
+                            )
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Label(qualityLabel, 12, fg, FontWeight.Bold)
+                        if (hasMultipleQualities) {
+                            Icon(Icons.Default.KeyboardArrowUp, null, tint = fg, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                }
+
+                if (providerLabel.isNotBlank()) {
+                    val provOpen = openMenu == PlayerMenu.PROVIDER
+                    val bg = if (provOpen) White else glass
+                    val fg = if (provOpen) Navy else if (hasMultipleProviders) White else White.copy(alpha = 0.78f)
+                    Row(
+                        Modifier
+                            .height(36.dp)
+                            .border(1.dp, if (provOpen) White else White.copy(alpha = 0.13f), Pill)
+                            .then(
+                                if (hasMultipleProviders) Modifier.action(Pill, bg) { onToggleMenu(PlayerMenu.PROVIDER) }
+                                else Modifier.clip(Pill).background(bg)
+                            )
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Label(providerLabel, 12, fg, FontWeight.Bold)
+                        if (hasMultipleProviders) {
+                            Icon(Icons.Default.KeyboardArrowUp, null, tint = fg, modifier = Modifier.size(15.dp))
+                        }
+                    }
+                }
             }
-            Label(source, 14, Muted, FontWeight.Medium, Modifier.weight(1f))
+
+            // Right: Compact Aspect Ratio + Icon-only Settings button
             if (!tv) {
-                Action(resizeLabel, icon = { Icon(Icons.Default.AspectRatio, null, Modifier.size(17.dp), tint = it) }, onClick = cycleResize)
+                Row(
+                    Modifier
+                        .height(36.dp)
+                        .border(1.dp, White.copy(alpha = 0.13f), Pill)
+                        .action(Pill, glass, click = cycleResize)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(Icons.Default.AspectRatio, null, Modifier.size(15.dp), tint = White)
+                    Label(resizeLabel, 12, White, FontWeight.SemiBold)
+                }
             }
-            Action(quality, icon = { Icon(Icons.Default.Settings, null, Modifier.size(18.dp), tint = it) }, onClick = settings)
-            Action(tr("Sources", "المصادر"), primary = true, icon = { LineIcon(it) }, onClick = sources)
+            ControlButton(tr("Playback settings", "إعدادات التشغيل"), settings, size = 36.dp) {
+                Icon(Icons.Default.Settings, null, Modifier.size(17.dp), tint = White)
+            }
         }
     }
 }

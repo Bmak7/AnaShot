@@ -16,6 +16,27 @@ internal val Stream.variant get() = Variant(quality, commentary)
 internal data class Selection(val broadcast: Broadcast, val stream: Stream, val variants: List<Variant>)
 
 /**
+ * Orders broadcasts for automatic failover with provider diversity first:
+ * 1) Preferred broadcast
+ * 2) Highest-quality broadcast from each OTHER provider
+ * 3) Remaining lower-quality mirrors as final fallback
+ */
+internal fun orderFailoverBroadcasts(sources: List<Broadcast>, preferred: Broadcast): List<Broadcast> {
+    val deduped = (listOf(preferred) + sources).distinctBy { it.source.entry.id to it.ref }
+    val preferredId = preferred.source.entry.id
+    val othersPrimary = deduped
+        .filter { it.source.entry.id != preferredId }
+        .groupBy { it.source.entry.id }
+        .values
+        .map { group -> group.maxBy { it.qualityRank } }
+    val placed = (listOf(preferred) + othersPrimary).map { it.source.entry.id to it.ref }.toSet()
+    val remaining = deduped
+        .filterNot { (it.source.entry.id to it.ref) in placed }
+        .sortedByDescending { it.qualityRank }
+    return listOf(preferred) + othersPrimary + remaining
+}
+
+/**
  * Owned by one explicit play request. Only handles from that match can be used.
  * Never reset the budget just because a manifest loaded or a frame rendered.
  */
@@ -25,7 +46,7 @@ internal class PlaybackQueue(
     private val preference: Variant,
     private val now: () -> Long = System::currentTimeMillis
 ) {
-    private val allRemaining = (listOf(preferred) + sources).distinctBy { it.source.entry.id to it.ref }.toMutableList()
+    private val allRemaining = orderFailoverBroadcasts(sources, preferred).toMutableList()
     private val tried = mutableSetOf<Pair<String, Map<String, String>>>()
     private var current: Selection? = null
     private var options = emptyList<Stream>()
@@ -76,6 +97,7 @@ internal class PlaybackQueue(
                 .sortedWith(
                     compareByDescending<Stream> { preference.commentary != null && it.commentary == preference.commentary }
                         .thenByDescending { preference.quality != null && it.quality == preference.quality }
+                        .thenByDescending { streamQualityRank(it.quality) }
                 )
             val fresh = usable.filterNot { (it.url to it.headers) in tried }
             if (fresh.isNotEmpty()) {

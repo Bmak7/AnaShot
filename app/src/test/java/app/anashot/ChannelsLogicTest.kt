@@ -33,75 +33,167 @@ class ChannelsLogicTest {
         assertFalse(isSportsChannel("Islamic", "Quran TV"))
     }
 
-    @Test fun normalizesGroupsAndOrdersBeinQualityTiersFirst() {
-        assertEquals("beIN SPORTS (1080P)", normalizeChannelGroup("beIN SPORTS (1080P)", "beIN SPORTS 1"))
-        assertEquals("beIN SPORTS (720P)", normalizeChannelGroup("beIN SPORTS (720P)", "beIN SPORTS 2"))
-        assertEquals("beIN SPORTS (360P)", normalizeChannelGroup("beIN SPORTS (360P)", "beIN SPORTS 1"))
-        assertEquals("beIN SPORTS (244P)", normalizeChannelGroup("beIN SPORTS (244P)", "beIN SPORTS 1"))
-        assertEquals("beIN SPORTS", normalizeChannelGroup("BEIN SPORTS", "beIN SPORTS 1"))
-        assertEquals("beIN SPORTS MAX", normalizeChannelGroup("beIN MAX HD", "beIN MAX 1"))
+    @Test fun detectsBeinSportsBilinguallyAndRejectsKidsOrMovies() {
+        assertTrue(isBeinSportsChannel("beIN SPORTS (1080P)", "beIN SPORTS 1"))
+        assertTrue(isBeinSportsChannel("Sports", "بي ان سبورت 2 HD"))
+        assertTrue(isBeinSportsChannel("رياضة", "بين سبورت ١"))
+        assertTrue(isBeinSportsChannel("beIN", "beIN English 1"))
+        assertTrue(isBeinSportsChannel("beIN", "beIN 4K"))
+        assertTrue(isBeinSportsChannel("4K", "beIN 4K"))
+        assertTrue(isBeinSportsChannel("General", "bein 1"))
+        assertFalse(isBeinSportsChannel("beIN", "Baraem"))
+        assertFalse(isBeinSportsChannel("beIN", "beIN Movies 1"))
+        assertFalse(isBeinSportsChannel("Sports", "SSC 1 HD"))
+    }
+
+    @Test fun sortsBeinNumericallyAheadOfEnglishAndVariants() {
+        val names = listOf(
+            "beIN English 1",
+            "beIN SPORTS 10",
+            "beIN SPORTS MAX 1",
+            "beIN SPORTS 2",
+            "beIN SPORTS XTRA 1",
+            "beIN SPORTS 1",
+            "beIN SPORTS 3"
+        )
+        val sorted = names.sortedBy { channelSortKey(it) }
+        assertEquals(
+            listOf(
+                "beIN SPORTS 1",
+                "beIN SPORTS 2",
+                "beIN SPORTS 3",
+                "beIN SPORTS 10",
+                "beIN English 1",
+                "beIN SPORTS MAX 1",
+                "beIN SPORTS XTRA 1"
+            ),
+            sorted
+        )
+    }
+
+    @Test fun unifiesBeinQualityGroupsIntoSingleRailAndOrdersMajorNetworks() {
+        assertEquals("beIN SPORTS", normalizeChannelGroup("beIN SPORTS (1080P)", "beIN SPORTS 1"))
+        assertEquals("beIN SPORTS", normalizeChannelGroup("beIN SPORTS (720P)", "beIN SPORTS 2"))
+        assertEquals("beIN SPORTS", normalizeChannelGroup("beIN SPORTS (360P)", "beIN SPORTS 1"))
+        assertEquals("beIN SPORTS", normalizeChannelGroup("beIN SPORTS (244P)", "beIN SPORTS 1"))
+        assertEquals("beIN SPORTS", normalizeChannelGroup("beIN MAX HD", "beIN MAX 1"))
         assertEquals("ON Sport", normalizeChannelGroup("Egypt HD", "ON Time Sports 1"))
         assertEquals("SSC Sports", normalizeChannelGroup("Saudi", "SSC 1 HD"))
         assertEquals("Alkass Sports", normalizeChannelGroup("Qatar", "الكأس 1"))
 
-        val ordered = listOf(
-            "Sports",
-            "SSC Sports",
-            "beIN SPORTS (244P)",
-            "Alkass Sports",
-            "beIN SPORTS MAX",
-            "beIN SPORTS (720P)",
-            "ON Sport",
-            "beIN SPORTS (1080P)",
-            "beIN SPORTS"
-        ).sortedWith(compareBy<String> { groupPriority(it) }.thenBy { it })
-        assertEquals(
-            listOf("beIN SPORTS (1080P)", "beIN SPORTS (720P)", "beIN SPORTS (244P)", "beIN SPORTS", "beIN SPORTS MAX"),
-            ordered.take(5)
-        )
+        val ordered = listOf("Sports", "Alkass Sports", "SSC Sports", "ON Sport", "beIN SPORTS")
+            .sortedWith(compareBy<String> { groupPriority(it) }.thenBy { it })
+        assertEquals(listOf("beIN SPORTS", "SSC Sports", "ON Sport", "Alkass Sports", "Sports"), ordered)
     }
 
     @Test fun matchesBilingualChannelKeysWithoutNumberCollision() {
         assertEquals(matchChannelKey("beIN SPORTS 1 (1080P)"), matchChannelKey("بي ان سبورت ١"))
+        assertEquals(matchChannelKey("beIN SPORTS 1"), matchChannelKey("bein 1"))
         assertEquals(matchChannelKey("ON Sport Plus"), matchChannelKey("أون سبورت بلس"))
         assertEquals(matchChannelKey("Alkass 1 HD"), matchChannelKey("الكأس ١"))
         assertNotEquals(matchChannelKey("beIN SPORTS 1"), matchChannelKey("beIN SPORTS 10"))
         assertNotEquals(matchChannelKey("beIN SPORTS 1"), matchChannelKey("beIN SPORTS MAX 1"))
+        assertNotEquals(matchChannelKey("beIN SPORTS 1"), matchChannelKey("beIN English 1"))
+        assertNotEquals(matchChannelKey("beIN SPORTS 1"), matchChannelKey("beIN 4K"))
+        assertEquals("beinsport4k", matchChannelKey("beIN 4K"))
     }
 
-    @Test fun enrichesFixtureWithMatchingProviderChannelsWithoutDuplicates() {
+    @Test fun mergesYacineQualityMirrorsIntoOneCardStartingBestQuality() {
+        val yacine = installed("yacine", "YacineTV")
+        val oscar = installed("oscar", "OS TV")
+        val stations = listOf(
+            Station(yacine, Channel("c244", "beIN SPORTS 1", "beIN SPORTS (244P)"), matchChannelKey("beIN SPORTS 1")),
+            Station(yacine, Channel("c1080", "beIN SPORTS 1", "beIN SPORTS (1080P)", "https://img/b1.png"), matchChannelKey("beIN SPORTS 1")),
+            Station(yacine, Channel("c720", "beIN SPORTS 1", "beIN SPORTS (720P)"), matchChannelKey("beIN SPORTS 1")),
+            Station(yacine, Channel("c360", "beIN SPORTS 1", "beIN SPORTS (360P)"), matchChannelKey("beIN SPORTS 1")),
+            Station(oscar, Channel("o1", "بي ان سبورت 1", "Sports"), matchChannelKey("بي ان سبورت 1"))
+        )
+        val rails = buildBeinProviderRails(listOf(yacine, oscar), stations)
+        assertEquals(2, rails.size)
+
+        val yacineCard = rails[0].channels.single()
+        assertEquals("beIN SPORTS 1", yacineCard.name)
+        assertEquals("https://img/b1.png", yacineCard.logoUrl)
+        // Keeps Yacine's 4 quality mirrors first (1080p -> 244p) AND still attaches OS TV!
+        val program = yacineCard.program()
+        assertEquals("yacine", program.broadcasts.first().source.entry.id)
+        assertEquals("1080p", program.broadcasts.first().qualityLabel)
+        assertEquals(
+            listOf("1080p", "720p", "360p", "244p"),
+            program.broadcasts.filter { it.source.entry.id == "yacine" }.mapNotNull { it.qualityLabel }
+        )
+        assertTrue(program.broadcasts.any { it.source.entry.id == "oscar" })
+    }
+
+    @Test fun enrichesFixtureWithSameProviderQualityMirrorsAndOtherProviders() {
         val oscar = installed("oscar", "OS TV")
         val yacine = installed("yacine", "YacineTV")
         val genral = installed("genraltv", "GENRAL TV")
 
         val game = Fixture(
             match = Match(
-                eventRef = "oscar:match:1",
-                home = Team("Team A"),
-                away = Team("Team B"),
-                competition = "League",
+                eventRef = "yacine:event:1",
+                home = Team("Real Madrid"),
+                away = Team("Barcelona"),
+                competition = "UCL",
                 status = Status.LIVE,
-                channel = "ON Sport Plus"
+                channel = "beIN SPORTS 1"
             ),
             homeMark = 2,
             awayMark = 3,
-            homeArabic = "فريق أ",
-            awayArabic = "فريق ب",
-            leagueArabic = "دوري",
-            broadcasts = listOf(Broadcast(oscar, "match:1:63")),
+            homeArabic = "ريال مدريد",
+            awayArabic = "برشلونة",
+            leagueArabic = "دوري أبطال أوروبا",
+            broadcasts = listOf(Broadcast(yacine, "event:1")),
+            providerIds = setOf("yacine")
+        )
+        val stations = listOf(
+            Station(yacine, Channel("c1080", "beIN SPORTS 1", "beIN SPORTS (1080P)"), matchChannelKey("beIN SPORTS 1")),
+            Station(yacine, Channel("c720", "beIN SPORTS 1", "beIN SPORTS (720P)"), matchChannelKey("beIN SPORTS 1")),
+            Station(yacine, Channel("c360", "beIN SPORTS 1", "beIN SPORTS (360P)"), matchChannelKey("beIN SPORTS 1")),
+            Station(yacine, Channel("c244", "beIN SPORTS 1", "beIN SPORTS (244P)"), matchChannelKey("beIN SPORTS 1")),
+            Station(oscar, Channel("o1", "بي ان سبورت 1", "Sports"), matchChannelKey("بي ان سبورت 1")),
+            Station(genral, Channel("g1", "beIN Sports 1 HD", "Sports"), matchChannelKey("beIN Sports 1 HD")),
+            Station(yacine, Channel("c99", "beIN SPORTS 2", "beIN SPORTS (1080P)"), matchChannelKey("beIN SPORTS 2"))
+        )
+        val enriched = enrichFixtureWithChannels(game, stations)
+        val yacineQualities = enriched.broadcasts
+            .filter { it.source.entry.id == "yacine" }
+            .mapNotNull { it.qualityLabel }
+        assertEquals(listOf("1080p", "720p", "360p", "244p"), yacineQualities)
+        assertEquals(setOf("yacine", "oscar", "genraltv"), enriched.providerIds)
+        assertFalse(enriched.broadcasts.any { it.ref == "c99" })
+    }
+
+    @Test fun buildsOnAirItemsWithNullScoresAndRespectsFilter() {
+        val yacine = installed("yacine", "YacineTV")
+        val oscar = installed("oscar", "OS TV")
+        val liveBeinNoScore = Fixture(
+            match = Match("yacine:e1", Team("Team A"), Team("Team B"), status = Status.LIVE, channel = "beIN SPORTS 1"),
+            homeMark = 2, awayMark = 3, homeArabic = "أ", awayArabic = "ب", leagueArabic = "",
+            broadcasts = listOf(Broadcast(yacine, "event:e1")),
+            providerIds = setOf("yacine")
+        )
+        val liveSsc = Fixture(
+            match = Match("oscar:e2", Team("Hilal", goals = 2), Team("Nassr", goals = 1), status = Status.LIVE, minute = 65, channel = "SSC 1"),
+            homeMark = 2, awayMark = 3, homeArabic = "الهلال", awayArabic = "النصر", leagueArabic = "",
+            broadcasts = listOf(Broadcast(oscar, "match:e2")),
             providerIds = setOf("oscar")
         )
         val stations = listOf(
-            Station(oscar, Channel("channel:63", "ON Sport Plus", "Sports"), matchChannelKey("ON Sport Plus")),
-            Station(yacine, Channel("channel:10", "ON Sport Plus", "Egypt (1080P)"), matchChannelKey("ON Sport Plus")),
-            Station(genral, Channel("channel:20", "أون سبورت بلس", "Sports"), matchChannelKey("أون سبورت بلس")),
-            Station(yacine, Channel("channel:99", "ON Sport 1", "Egypt (1080P)"), matchChannelKey("ON Sport 1"))
+            Station(yacine, Channel("c1", "beIN SPORTS 1", "beIN SPORTS (1080P)"), matchChannelKey("beIN SPORTS 1")),
+            Station(oscar, Channel("o2", "SSC 1 HD", "Saudi"), matchChannelKey("SSC 1 HD"))
         )
-        val enriched = enrichFixtureWithChannels(game, stations)
-        assertEquals(3, enriched.broadcasts.size)
-        assertEquals(1, enriched.broadcasts.count { it.source.entry.id == "oscar" })
-        assertEquals(setOf("oscar", "yacine", "genraltv"), enriched.providerIds)
-        assertFalse(enriched.broadcasts.any { it.ref == "channel:99" })
+        val beinOnAir = buildOnAirItems(listOf(liveBeinNoScore, liveSsc), stations, ChannelFilter.BeinSports)
+        assertEquals(1, beinOnAir.size)
+        assertEquals("beIN SPORTS 1", beinOnAir[0].channelName)
+        assertNull(beinOnAir[0].fixture.match.home.goals)
+
+        val allOnAir = buildOnAirItems(listOf(liveBeinNoScore, liveSsc), stations, ChannelFilter.All)
+        assertEquals(2, allOnAir.size)
+
+        val oscarOnAir = buildOnAirItems(listOf(liveBeinNoScore, liveSsc), stations, ChannelFilter.Provider("oscar"))
+        assertEquals(listOf("SSC 1"), oscarOnAir.map { it.channelName })
     }
 
     @Test fun selectsPrimaryScheduleAndFallsBackWhenEmpty() {
@@ -130,5 +222,13 @@ class ChannelsLogicTest {
         assertEquals(2, merged.fixtures.size)
         assertEquals("all", merged.activeProviderId)
         assertFalse(merged.fellBack)
+    }
+
+    @Test fun cleansStreamQualityLabelsWithoutNoise() {
+        assertEquals("1080p", cleanStreamQuality("1080P · Server 1"))
+        assertEquals("720p", cleanStreamQuality("HD"))
+        assertEquals("4K", cleanStreamQuality("UHD · Main"))
+        assertNull(cleanStreamQuality("Multi"))
+        assertNull(cleanStreamQuality("Auto"))
     }
 }

@@ -9,7 +9,13 @@ import kotlin.math.abs
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 
-internal data class Broadcast(val source: Installed, val ref: String, val label: String? = null)
+internal data class Broadcast(
+    val source: Installed,
+    val ref: String,
+    val label: String? = null,
+    val qualityLabel: String? = null,
+    val qualityRank: Int = 0
+)
 internal data class Listing(val source: Installed, val matches: List<Match>?)
 internal data class ScheduleState(
     val fixtures: List<Fixture> = emptyList(),
