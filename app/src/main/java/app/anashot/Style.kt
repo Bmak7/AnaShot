@@ -80,7 +80,8 @@ internal fun Modifier.action(
         animationSpec = spring(stiffness = 300f),
         label = "tv_action_scale"
     )
-    return scale(scale)
+    return zIndex(if (tv && scaleOnTvFocus && focused) 1f else 0f)
+        .scale(scale)
         .onFocusChanged { focused = it.isFocused }
         .drawBehind {
             if (focused) {

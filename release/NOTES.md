@@ -1,9 +1,9 @@
-# AnaShot 0.6.3 Pilot
+# AnaShot 0.6.4 Pilot
 
-One APK for Android phones, Android TV and Google TV, Android 7.0 or newer. Install **AnaShot-0.6.3-pilot.apk** over earlier pilots. This prerelease uses the development signing certificate.
+One APK for Android phones, Android TV and Google TV, Android 7.0 or newer. Install **AnaShot-0.6.4-pilot.apk** over earlier pilots (or update in-app from v0.6.3 Pilot). This prerelease uses the development signing certificate.
 
-- **1-Tap In-App App Updater** — AnaShot now checks for new app releases automatically (using an RSA-signed update manifest with zero GitHub API rate limits), shows a slim update banner and Settings card with download size & live progress, triple-verifies every APK (RSA signature + SHA-256 + matching Android signing certificate), and installs in-place via Android's `PackageInstaller` session API on both phones and Android TV.
-- **Silent Provider OTA (`catalog-8`)** — Ships with signed `catalog-8` (`YacineTV` v7 self-healing, `OS TV` v3, `GENRAL TV` v1) bundled out of the box, with automatic background provider updates from [AnaShot-Providers](https://github.com/Bmak7/AnaShot-Providers).
-- **Redesigned Channels, Matches & Layout A Player** — `beIN SPORTS · YacineTV · OS TV · GENRAL TV · All` filter bar, auto-contrast channel logos, `beIN 4K` matching fix, unified league groups, floating dock, Continue Watching bar, and clean popover quality/provider switching.
+- **Direct Match Playback & Smarter Provider Picker** — Tapping/pressing OK on any match card now launches playback directly when only 1 provider is available (automatically picking its highest quality), or opens the provider picker when 2+ providers carry the match.
+- **Android TV Remote (D-Pad) Polish** — Provider picker and side sheets now run in a modal focus scope on TV so D-pad navigation stays trapped cleanly inside the sheet and returns focus to the exact match card on Back. TV match cards now display provider badges, 2-line team names, and elevated z-index on focus.
+- **GENRAL TV Arabic Categories Fix (`catalog-9`)** — Ships with signed `catalog-9` (`GENRAL TV` v2, `YacineTV` v7, `OS TV` v3) plus UI-level Arabic mojibake recovery so garbled category headers display cleanly in Arabic.
 
-The application ID is `app.anashot.pilot`, version code 9. Compare the APK digest with `SHA256SUMS`. Its certificate SHA-256 fingerprint is `e049f05a3e8edb0769fa4b4ff4043b0b64197dd850f75d9e81259cbad3fcbbba`.
+The application ID is `app.anashot.pilot`, version code 10. Compare the APK digest with `SHA256SUMS`. Its certificate SHA-256 fingerprint is `e049f05a3e8edb0769fa4b4ff4043b0b64197dd850f75d9e81259cbad3fcbbba`.

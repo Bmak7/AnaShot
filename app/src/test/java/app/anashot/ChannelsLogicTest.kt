@@ -231,4 +231,12 @@ class ChannelsLogicTest {
         assertNull(cleanStreamQuality("Multi"))
         assertNull(cleanStreamQuality("Auto"))
     }
+
+    @Test fun repairsMojibakeChannelGroupsAndFiltersNonSports() {
+        assertEquals("الرابعة الرياضية", normalizeChannelGroup("Ø§Ù„Ø±Ø§Ø¨Ø¹Ø©_Ø§Ù„Ø±ÙŠØ§Ø¶ÙŠØ©", "الرابعة الرياضية 1"))
+        assertEquals("Alkass Sports", normalizeChannelGroup("ù‚ù†ùˆø§øª_ø§ù„ùƒø§ø³", "الكاس 1"))
+        assertEquals("ON Sport", normalizeChannelGroup("Ø§ÙˆÙ†_ØªØ§ÙŠÙ…", "أون تايم سبورت 1"))
+        assertFalse(isSportsChannel("Ù‚Ù†ÙˆØ§Øª_Ø§Ø·Ù\u0081Ø§Ù„", "ماجد"))
+        assertFalse(isSportsChannel("ù‚ù†ùˆø§øª_ø§ø·ù\u0081ø§ù„", "كارتون نت ورك"))
+    }
 }

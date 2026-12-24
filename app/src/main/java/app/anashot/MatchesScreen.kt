@@ -206,8 +206,9 @@ internal fun MatchesScreen(
             selected = item.key
             return
         }
-        val preferred = source?.source?.entry?.id ?: item.broadcasts.first().source.entry.id
-        val preferredRef = source?.ref ?: item.broadcasts.first().ref
+        val preferredBroadcast = source ?: item.broadcasts.maxByOrNull { it.qualityRank } ?: item.broadcasts.first()
+        val preferred = preferredBroadcast.source.entry.id
+        val preferredRef = preferredBroadcast.ref
         PlayerActivity.pending = item
         context.startActivity(
             Intent(context, PlayerActivity::class.java)
@@ -215,6 +216,13 @@ internal fun MatchesScreen(
                 .putExtra("ref", preferredRef)
                 .putExtra("event", item.key)
         )
+    }
+
+    fun openMatch(item: Fixture) {
+        when {
+            item.distinctProviderCount() == 1 -> watch(item)
+            else -> selected = item.key
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -531,11 +539,8 @@ internal fun MatchesScreen(
                                                 game = featured,
                                                 now = now,
                                                 focus = focus,
-                                                watch = {
-                                                    if (featured.distinctProviderCount() > 1) selected = featured.key
-                                                    else watch(featured)
-                                                },
-                                                details = { selected = featured.key }
+                                                watch = { openMatch(featured) },
+                                                details = { openMatch(featured) }
                                             )
                                         }
 
@@ -551,7 +556,7 @@ internal fun MatchesScreen(
                                                                     enrichFixtureWithChannels(rawGame, allStations)
                                                                 }
                                                                 TvMatchCard(enriched, Modifier.weight(1f)) {
-                                                                    selected = rawGame.key
+                                                                    openMatch(enriched)
                                                                 }
                                                             }
                                                         }
@@ -575,7 +580,7 @@ internal fun MatchesScreen(
                                                             matches = leagueMatches,
                                                             allStations = allStations,
                                                             now = now,
-                                                            onSelect = { selected = it.key }
+                                                            onSelect = { openMatch(it) }
                                                         )
                                                     }
                                                 }
@@ -686,7 +691,7 @@ internal fun MatchesScreen(
 
         feed.fixtures.firstOrNull { it.key == selected }?.let { rawGame ->
             val game = remember(rawGame, allStations) { enrichFixtureWithChannels(rawGame, allStations) }
-            if (game.live && game.broadcasts.isNotEmpty()) {
+            if (game.broadcasts.isNotEmpty()) {
                 BroadcastPanel(
                     game = game,
                     current = null,
@@ -828,6 +833,7 @@ private fun MatchDetailsSheet(
     onDismiss: () -> Unit
 ) {
     val ar = LocalArabic.current
+    val focus = remember { FocusRequester() }
     val providerOptions = remember(game.broadcasts) {
         game.broadcasts.groupBy { it.source.entry.id }.values.map { group -> group.maxBy { it.qualityRank } }
     }
@@ -894,11 +900,12 @@ private fun MatchDetailsSheet(
             providerOptions.forEachIndexed { idx, option ->
                 Action(
                     text = option.source.entry.name,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().then(if (idx == 0) Modifier.focusRequester(focus) else Modifier),
                     primary = idx == 0,
                     icon = { Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp), tint = it) }
                 ) { onWatch(option) }
             }
+            if (LocalTv.current) LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
         } else {
             Label(
                 tr("Channel will appear when available.", "ستظهر القناة الناقلة عند توفرها."),
@@ -906,6 +913,10 @@ private fun MatchDetailsSheet(
                 Muted,
                 lines = 2
             )
+            if (LocalTv.current) {
+                Action(tr("Close", "إغلاق"), Modifier.fillMaxWidth().focusRequester(focus), onClick = onDismiss)
+                LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+            }
         }
     }
 }
@@ -1115,7 +1126,7 @@ private fun LeagueFixtureGroup(
                                     .background(White.copy(alpha = 0.06f))
                             )
                         }
-                        LeagueFixtureRow(enriched, now) { onSelect(rawGame) }
+                        LeagueFixtureRow(enriched, now) { onSelect(enriched) }
                     }
                 }
             }
@@ -1215,6 +1226,10 @@ private fun TvMatchCard(game: Fixture, modifier: Modifier, onClick: () -> Unit) 
     val ar = LocalArabic.current
     val shape = RoundedCornerShape(16.dp)
     val score = game.match
+    val providerNames = remember(game.broadcasts) {
+        game.broadcasts.map { it.source.entry.name }.distinct()
+    }
+    val providerCount = providerNames.size
     Surface(
         shape = shape,
         color = Panel,
@@ -1231,17 +1246,39 @@ private fun TvMatchCard(game: Fixture, modifier: Modifier, onClick: () -> Unit) 
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     TeamCrest(game.homeLogo, game.homeMark, score.home.name, 42.dp)
                     Spacer(Modifier.height(4.dp))
-                    Label(game.home(ar), 13, White, FontWeight.Bold, center = true)
+                    Label(game.home(ar), 13, White, FontWeight.Bold, center = true, lines = 2)
                 }
                 Label(game.score(ar), if (game.live) 19 else 14, if (game.live) White else Lime, FontWeight.Black, Modifier.padding(horizontal = 8.dp))
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     TeamCrest(game.awayLogo, game.awayMark, score.away.name, 42.dp)
                     Spacer(Modifier.height(4.dp))
-                    Label(game.away(ar), 13, White, FontWeight.Bold, center = true)
+                    Label(game.away(ar), 13, White, FontWeight.Bold, center = true, lines = 2)
                 }
             }
-            if (!game.broadcastChannel.isNullOrBlank()) {
-                Label(game.broadcastChannel!!, 11, Muted, center = true, modifier = Modifier.fillMaxWidth())
+            if (!game.broadcastChannel.isNullOrBlank() || providerCount > 0) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Label(
+                        game.broadcastChannel.orEmpty(),
+                        11,
+                        Muted,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (providerCount > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        SourceBadgePill(
+                            text = when (providerCount) {
+                                1 -> providerNames.first()
+                                2 -> tr("2 providers", "مصدران")
+                                else -> tr("$providerCount providers", "$providerCount مصادر")
+                            },
+                            highlighted = providerCount > 1
+                        )
+                    }
+                }
             }
         }
     }

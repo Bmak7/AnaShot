@@ -23,6 +23,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.anashot.api.ConfigurableFeed
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -30,71 +32,84 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 internal fun Sheet(title: String, dismiss: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
     val tv = LocalTv.current
     val shape = if (tv) RoundedCornerShape(0.dp) else RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-    BackHandler(onBack = dismiss)
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Navy.copy(alpha = 0.6f)),
-        contentAlignment = if (tv) Alignment.CenterEnd else Alignment.BottomCenter
-    ) {
-        Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
+    val content: @Composable () -> Unit = {
         Box(
             Modifier
-                .then(
-                    if (tv) Modifier.fillMaxHeight()
-                    else Modifier
-                        .windowInsetsPadding(
-                            WindowInsets.statusBars.union(WindowInsets.displayCutout)
-                                .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
-                        )
-                        .padding(top = 24.dp)
-                ),
+                .fillMaxSize()
+                .background(Navy.copy(alpha = 0.6f)),
             contentAlignment = if (tv) Alignment.CenterEnd else Alignment.BottomCenter
         ) {
-            Column(
+            Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { dismiss() } })
+            Box(
                 Modifier
                     .then(
-                        if (tv) Modifier.fillMaxHeight().width(390.dp)
-                        else Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(min = 180.dp)
-                    )
-                    .background(Panel, shape)
-                    .border(1.dp, White.copy(alpha = 0.09f), shape)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    )
-                    .then(if (tv) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 22.dp)
-                    .padding(top = if (tv) 20.dp else 12.dp, bottom = 20.dp)
-                    .then(
-                        if (tv) Modifier
-                        else Modifier.windowInsetsPadding(
-                            WindowInsets.navigationBars.union(WindowInsets.ime)
-                                .only(WindowInsetsSides.Bottom)
-                        )
+                        if (tv) Modifier.fillMaxHeight()
+                        else Modifier
+                            .windowInsetsPadding(
+                                WindowInsets.statusBars.union(WindowInsets.displayCutout)
+                                    .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                            )
+                            .padding(top = 24.dp)
                     ),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                contentAlignment = if (tv) Alignment.CenterEnd else Alignment.BottomCenter
             ) {
-                if (!tv) {
-                    Box(
-                        Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .width(36.dp)
-                            .height(4.dp)
-                            .background(White.copy(alpha = 0.22f), Pill)
-                    )
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Label(title, 21, weight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Box(Modifier.size(44.dp).action(click = dismiss), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Close, tr("Close", "إغلاق"), tint = White)
+                Column(
+                    Modifier
+                        .then(
+                            if (tv) Modifier.fillMaxHeight().width(390.dp)
+                            else Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(min = 180.dp)
+                        )
+                        .background(Panel, shape)
+                        .border(1.dp, White.copy(alpha = 0.09f), shape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                        .then(if (tv) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 22.dp)
+                        .padding(top = if (tv) 20.dp else 12.dp, bottom = 20.dp)
+                        .then(
+                            if (tv) Modifier
+                            else Modifier.windowInsetsPadding(
+                                WindowInsets.navigationBars.union(WindowInsets.ime)
+                                    .only(WindowInsetsSides.Bottom)
+                            )
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    if (!tv) {
+                        Box(
+                            Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .width(36.dp)
+                                .height(4.dp)
+                                .background(White.copy(alpha = 0.22f), Pill)
+                        )
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Label(title, 21, weight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Box(Modifier.size(44.dp).action(click = dismiss), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Close, tr("Close", "إغلاق"), tint = White)
+                        }
+                    }
+                    body()
                 }
-                body()
             }
         }
+    }
+    if (tv) {
+        // Modal Dialog traps D-pad focus inside the side panel and restores focus to the caller card on Back.
+        Dialog(
+            onDismissRequest = dismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        ) {
+            content()
+        }
+    } else {
+        BackHandler(onBack = dismiss)
+        content()
     }
 }
 
@@ -546,6 +561,7 @@ internal fun BroadcastPanel(
                         Label("${game.home(ar)}  ${game.score(ar)}  ${game.away(ar)}", 14, White, FontWeight.Bold)
                     }
                     val meta = listOfNotNull(
+                        if (!game.live) game.match.kickoffUtc?.let { timeString(it, "HH:mm", ar) } else null,
                         game.broadcastChannel,
                         game.commentary
                     ).joinToString("  ·  ")
@@ -566,8 +582,9 @@ internal fun BroadcastPanel(
         }
         for (option in providerOptions) {
             val selected = option.source.entry.id == activeProviderId
+            val buttonLabel = listOfNotNull(option.source.entry.name, option.qualityLabel).joinToString(" · ")
             Action(
-                text = option.source.entry.name,
+                text = buttonLabel,
                 modifier = Modifier.fillMaxWidth().then(if (selected) Modifier.focusRequester(focus) else Modifier),
                 primary = selected,
                 icon = if (selected) ({ Icon(Icons.Default.Check, null, Modifier.size(18.dp), tint = it) }) else null

@@ -1,4 +1,4 @@
-"""Assemble a local, verified 0.6.3 pilot distribution without publishing it."""
+"""Assemble a local, verified 0.6.4 pilot distribution without publishing it."""
 import argparse
 import base64
 import json
@@ -13,16 +13,16 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 TOOLS = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0"
-VERSION_CODE = 9
-VERSION_NAME = "0.6.3"
+VERSION_CODE = 10
+VERSION_NAME = "0.6.4"
 TAG = f"{VERSION_NAME}-pilot"
 RELEASE_TAG = f"v{TAG}"
 NAME = "AnaShot-" + TAG
 APK = BUILD / (NAME + ".apk")
 OUT = BUILD / "releases" / TAG
 CERT = "e049f05a3e8edb0769fa4b4ff4043b0b64197dd850f75d9e81259cbad3fcbbba"
-NOTES_EN = "1-tap in-app updater, redesigned UI, Layout A player, and self-healing YacineTV (catalog-8)."
-NOTES_AR = "تحديث تلقائي داخل التطبيق بضغطة واحدة، واجهة ومشغل محسّنين، وإصلاح تلقائي لـ YacineTV."
+NOTES_EN = "1-tap match playback for single-provider matches, Android TV D-pad focus trap & provider picker polish, and GENRAL TV Arabic category fix (catalog-9)."
+NOTES_AR = "تشغيل مباشر للمباراة عند توفر مصدر واحد، تحسين التنقل بالريموت على Android TV واختيار المصدر، وإصلاح أسماء أقسام GENRAL TV العربية (catalog-9)."
 
 
 def tool_path(name: str) -> Path:
