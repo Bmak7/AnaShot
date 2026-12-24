@@ -322,7 +322,7 @@ internal fun PlaybackBar(
     hasMultipleProviders: Boolean,
     openMenu: PlayerMenu?,
     onToggleMenu: (PlayerMenu) -> Unit,
-    settings: () -> Unit,
+    onPip: (() -> Unit)?,
     resizeLabel: String,
     cycleResize: () -> Unit,
     scrubbing: (Boolean) -> Unit
@@ -464,23 +464,23 @@ internal fun PlaybackBar(
                 }
             }
 
-            // Right: Compact Aspect Ratio + Icon-only Settings button
-            if (!tv) {
-                Row(
-                    Modifier
-                        .height(36.dp)
-                        .border(1.dp, White.copy(alpha = 0.13f), Pill)
-                        .action(Pill, glass, click = cycleResize)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(Icons.Default.AspectRatio, null, Modifier.size(15.dp), tint = White)
-                    Label(resizeLabel, 12, White, FontWeight.SemiBold)
-                }
+            // Right: Compact Aspect Ratio (phone & TV) + Picture-in-Picture icon (phone)
+            Row(
+                Modifier
+                    .height(36.dp)
+                    .border(1.dp, White.copy(alpha = 0.13f), Pill)
+                    .action(Pill, glass, click = cycleResize)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(Icons.Default.AspectRatio, null, Modifier.size(15.dp), tint = White)
+                Label(resizeLabel, 12, White, FontWeight.SemiBold)
             }
-            ControlButton(tr("Playback settings", "إعدادات التشغيل"), settings, size = 36.dp) {
-                Icon(Icons.Default.Settings, null, Modifier.size(17.dp), tint = White)
+            if (onPip != null) {
+                ControlButton(tr("Picture in picture", "صورة داخل صورة"), onPip, size = 36.dp) {
+                    Icon(Icons.Default.PictureInPictureAlt, null, Modifier.size(17.dp), tint = White)
+                }
             }
         }
     }

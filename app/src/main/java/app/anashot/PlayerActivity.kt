@@ -81,7 +81,6 @@ class PlayerActivity : ComponentActivity() {
     private var openMenu by mutableStateOf<PlayerMenu?>(null)
     private var interaction by mutableIntStateOf(0)
     private var wakingKey = 0
-    private var settings by mutableStateOf(false)
     private var locked by mutableStateOf(false)
     private var scrubbing by mutableStateOf(false)
     private var pip by mutableStateOf(false)
@@ -271,7 +270,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun minimize() {
         if (Build.VERSION.SDK_INT < 26) return
-        settings = false
+        openMenu = null
         val params = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
         enterPictureInPictureMode(params)
     }
@@ -322,8 +321,8 @@ class PlayerActivity : ComponentActivity() {
                 switched = false
             }
         }
-        LaunchedEffect(controls, playing, interaction, failed, openMenu, settings, buffering, scrubbing, locked) {
-            if (controls && (playing || locked) && !failed && openMenu == null && !settings && !buffering && !scrubbing) {
+        LaunchedEffect(controls, playing, interaction, failed, openMenu, buffering, scrubbing, locked) {
+            if (controls && (playing || locked) && !failed && openMenu == null && !buffering && !scrubbing) {
                 delay(if (locked) 2000 else 5000)
                 controls = false
             }
@@ -649,10 +648,10 @@ class PlayerActivity : ComponentActivity() {
                                 interaction++
                                 openMenu = if (openMenu == menu) null else menu
                             },
-                            settings = {
+                            onPip = if (pipSupported) ({
                                 openMenu = null
-                                settings = true
-                            },
+                                minimize()
+                            }) else null,
                             resizeLabel = resizeLabel,
                             cycleResize = {
                                 openMenu = null
@@ -680,18 +679,6 @@ class PlayerActivity : ComponentActivity() {
                         .background(Navy.copy(alpha = 0.92f), Pill)
                         .padding(horizontal = 18.dp, vertical = 12.dp)
                 )
-            }
-
-            if (settings) {
-                PlayerSettings(
-                    player = player,
-                    resize = resize,
-                    cycleSize = {
-                        resize = (resize + 1) % 3
-                        preferences.edit().putInt("resize", resize).apply()
-                    },
-                    pip = if (pipSupported) ::minimize else null
-                ) { settings = false }
             }
         }
     }
