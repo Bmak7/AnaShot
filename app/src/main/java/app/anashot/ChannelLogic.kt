@@ -10,7 +10,7 @@ import java.nio.charset.CodingErrorAction
 internal sealed interface ChannelFilter {
     data object BeinSports : ChannelFilter
     data class Provider(val id: String) : ChannelFilter
-    data object All : ChannelFilter
+    data object Algeria : ChannelFilter
 }
 
 internal fun extractQualityLabel(text: String?): String? {
@@ -70,6 +70,7 @@ internal data class Station(
     val qualityLabel: String? = extractQualityLabel(channel.group) ?: extractQualityLabel(channel.name)
     val qualityRank: Int = qualityGroupRank(channel.group, channel.name)
     val isBein: Boolean = isBeinSportsChannel(channel.group, channel.name)
+    val isAlgeria: Boolean = isAlgeriaChannel(channel.group, channel.name)
 
     fun toBroadcast(): Broadcast = Broadcast(
         source = source,
@@ -342,6 +343,22 @@ internal fun isSportsChannel(group: String?, name: String?): Boolean {
     return SPORTS_KEYWORDS.any { it in combined } || BEIN_NUMBERED_OR_4K_REGEX.containsMatchIn(normCombined)
 }
 
+private val ALGERIA_GROUP_KEYWORDS = listOf("algeria", "algerie", "الجزائر", "جزائر")
+
+private val ALGERIA_CHANNEL_KEYWORDS = listOf(
+    "الجزائريه", "الجزائر الدوليه", "canal algerie", "algerie ", "algeria ",
+    "entv", "al24", "echorouk", "echourouk", "el heddaf", "elheddaf", "الهداف",
+    "el bilad", "elbilad", "البلاد", "samira", "سميره", "bahia", "البهيه",
+    "beur tv", "el fadjr", "alfadjr", "berbere", "almagharibia"
+)
+
+internal fun isAlgeriaChannel(group: String?, name: String?): Boolean {
+    val grp = normalizeArabicChars(repairArabicMojibake(group.orEmpty()).replace('_', ' '))
+    if (ALGERIA_GROUP_KEYWORDS.any { it in grp }) return true
+    val nm = normalizeArabicChars(name.orEmpty())
+    return ALGERIA_CHANNEL_KEYWORDS.any { it in nm }
+}
+
 /**
  * Bilingual beIN SPORTS check examining both `group` and `name` while strictly rejecting
  * kids/movies/entertainment channels (e.g., `Baraem`, `Boomerang`, `beIN Movies`, `Jeem`).
@@ -527,6 +544,46 @@ internal fun buildBeinProviderRails(
     }
 }
 
+/**
+ * Builds one clean Algeria rail per active provider that carries Algerian channels.
+ */
+internal fun buildAlgeriaProviderRails(
+    sources: List<Installed>,
+    allStations: List<Station>,
+    liveChannelKeys: Set<String> = emptySet(),
+    searchQuery: String = ""
+): List<ProviderChannelRail> {
+    val q = normalizedToken(searchQuery)
+    val allByKey = allStations.groupBy { it.normalizedKey }
+    return sources.mapNotNull { prov ->
+        val provDz = allStations.filter { it.source.entry.id == prov.entry.id && it.isAlgeria }
+        if (provDz.isEmpty()) return@mapNotNull null
+        val cards = provDz.groupBy { it.normalizedKey }.map { (normKey, ownStations) ->
+            val orderedOwn = orderAndMergeStations(ownStations)
+            val displayPrimary = orderedOwn.first()
+            val fullPool = allByKey[normKey].orEmpty().ifEmpty { ownStations }
+            val orderedAll = orderAndMergeStations(fullPool, preferredProviderId = prov.entry.id)
+            val logo = orderedAll.firstNotNullOfOrNull { it.channel.logoUrl?.takeIf(String::isNotBlank) }
+            AggregatedChannel(
+                key = "algeria:${prov.entry.id}:$normKey",
+                matchKey = normKey,
+                name = cleanChannelDisplayName(displayPrimary.channel.name),
+                group = "Algeria",
+                logoUrl = logo,
+                stations = orderedAll,
+                preferredProviderId = prov.entry.id,
+                isLive = normKey in liveChannelKeys
+            )
+        }.filter { card ->
+            q.isEmpty() ||
+                normalizedToken(card.name).contains(q) ||
+                normalizedToken(card.group).contains(q) ||
+                normalizedToken(prov.entry.name).contains(q)
+        }.sortedBy { channelSortKey(it.name) }
+        if (cards.isEmpty()) null else ProviderChannelRail(prov, cards)
+    }
+}
+
 private fun fixtureTargetKeys(channelName: String?): Set<String> {
     if (channelName.isNullOrBlank()) return emptySet()
     return channelName.split(Regex("\\s*[/,|،+&]\\s*"))
@@ -630,10 +687,14 @@ internal fun buildOnAirItems(
         val matchingStations = allStations.filter { it.normalizedKey in targets }
         if (matchingStations.isEmpty()) continue
 
-        val allowedStations = when (filter) {
-            ChannelFilter.All -> matchingStations
-            ChannelFilter.BeinSports -> matchingStations.filter { it.isBein }
-            is ChannelFilter.Provider -> matchingStations.filter { it.source.entry.id == filter.id }
+        val allowedStations = if (q.isNotEmpty()) {
+            matchingStations
+        } else {
+            when (filter) {
+                ChannelFilter.Algeria -> matchingStations.filter { it.isAlgeria }
+                ChannelFilter.BeinSports -> matchingStations.filter { it.isBein }
+                is ChannelFilter.Provider -> matchingStations.filter { it.source.entry.id == filter.id }
+            }
         }
         if (allowedStations.isEmpty()) continue
 

@@ -189,11 +189,12 @@ class ChannelsLogicTest {
         assertEquals("beIN SPORTS 1", beinOnAir[0].channelName)
         assertNull(beinOnAir[0].fixture.match.home.goals)
 
-        val allOnAir = buildOnAirItems(listOf(liveBeinNoScore, liveSsc), stations, ChannelFilter.All)
-        assertEquals(2, allOnAir.size)
-
         val oscarOnAir = buildOnAirItems(listOf(liveBeinNoScore, liveSsc), stations, ChannelFilter.Provider("oscar"))
         assertEquals(listOf("SSC 1"), oscarOnAir.map { it.channelName })
+
+        // Search spans all providers regardless of the selected filter pill
+        val searchOnAir = buildOnAirItems(listOf(liveBeinNoScore, liveSsc), stations, ChannelFilter.BeinSports, searchQuery = "SSC")
+        assertEquals(listOf("SSC 1"), searchOnAir.map { it.channelName })
     }
 
     @Test fun selectsPrimaryScheduleAndFallsBackWhenEmpty() {
@@ -238,5 +239,28 @@ class ChannelsLogicTest {
         assertEquals("ON Sport", normalizeChannelGroup("Ø§ÙˆÙ†_ØªØ§ÙŠÙ…", "أون تايم سبورت 1"))
         assertFalse(isSportsChannel("Ù‚Ù†ÙˆØ§Øª_Ø§Ø·Ù\u0081Ø§Ù„", "ماجد"))
         assertFalse(isSportsChannel("ù‚ù†ùˆø§øª_ø§ø·ù\u0081ø§ù„", "كارتون نت ورك"))
+    }
+
+    @Test fun detectsAlgeriaChannelsAcrossAllProvidersAndBuildsRails() {
+        assertTrue(isAlgeriaChannel("ALGERIA", "ENTV"))
+        assertTrue(isAlgeriaChannel("ALGERIA", "Ennahar TV"))
+        assertTrue(isAlgeriaChannel("الجزائر | Algeria", "الهداف | elheddaf"))
+        assertTrue(isAlgeriaChannel("عام", "الجزائرية 1"))
+        assertTrue(isAlgeriaChannel("أخبار", "الجزائر الدولية"))
+        assertFalse(isAlgeriaChannel("عام", "النهار"))
+        assertFalse(isAlgeriaChannel("عام", "الوطنية 1"))
+
+        val yacine = installed("yacine", "YacineTV")
+        val oscar = installed("oscar", "OS TV")
+        val genral = installed("genraltv", "GENRAL TV")
+        val stations = listOf(
+            Station(yacine, Channel("y1", "ENTV", "ALGERIA"), matchChannelKey("ENTV")),
+            Station(oscar, Channel("o1", "الجزائرية 1", "عام"), matchChannelKey("الجزائرية 1")),
+            Station(oscar, Channel("o2", "النهار", "عام"), matchChannelKey("النهار")),
+            Station(genral, Channel("g1", "الشروق | Echorouk TV", "الجزائر | Algeria"), matchChannelKey("الشروق | Echorouk TV"))
+        )
+        val rails = buildAlgeriaProviderRails(listOf(yacine, oscar, genral), stations)
+        assertEquals(listOf("yacine", "oscar", "genraltv"), rails.map { it.provider.entry.id })
+        assertEquals(listOf("الجزائرية 1"), rails[1].channels.map { it.name })
     }
 }

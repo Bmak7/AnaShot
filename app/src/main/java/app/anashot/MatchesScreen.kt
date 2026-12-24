@@ -155,7 +155,7 @@ internal fun MatchesScreen(
     val channelFilter = remember(channelFilterKey) {
         when {
             channelFilterKey == "bein" -> ChannelFilter.BeinSports
-            channelFilterKey == "all" -> ChannelFilter.All
+            channelFilterKey == "algeria" -> ChannelFilter.Algeria
             channelFilterKey.startsWith("provider:") -> ChannelFilter.Provider(channelFilterKey.removePrefix("provider:"))
             else -> ChannelFilter.BeinSports
         }
@@ -172,9 +172,10 @@ internal fun MatchesScreen(
     val liveFixtures = remember(schedule) { schedule.filter { it.live } }
     val liveCount = liveFixtures.size
 
-    val games = remember(filter, schedule, searchQuery) {
+    val games = remember(filter, schedule, feed.fixtures, searchQuery) {
         val q = normalizedToken(searchQuery)
-        schedule.visible(filter).filter { fx ->
+        val pool = if (q.isNotEmpty()) feed.fixtures.visible(filter) else schedule.visible(filter)
+        pool.filter { fx ->
             q.isEmpty() ||
                 normalizedToken(fx.home(ar)).contains(q) ||
                 normalizedToken(fx.away(ar)).contains(q) ||
@@ -433,7 +434,7 @@ internal fun MatchesScreen(
                         onSelectFilter = { chosen ->
                             channelFilterKey = when (chosen) {
                                 ChannelFilter.BeinSports -> "bein"
-                                ChannelFilter.All -> "all"
+                                ChannelFilter.Algeria -> "algeria"
                                 is ChannelFilter.Provider -> "provider:${chosen.id}"
                             }
                         },
