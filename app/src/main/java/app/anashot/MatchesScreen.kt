@@ -58,7 +58,11 @@ internal fun MatchesScreen(
     report: Report,
     busy: Boolean,
     diagnostics: Boolean,
+    appUpdateState: AppUpdateState = AppUpdateState.Idle,
     onRefresh: () -> Unit,
+    onStartAppUpdate: (AppRelease) -> Unit = {},
+    onCancelAppUpdate: () -> Unit = {},
+    onOpenInstallPermission: () -> Unit = {},
     changeLanguage: () -> Unit
 ) {
     val context = LocalContext.current
@@ -144,6 +148,9 @@ internal fun MatchesScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var channelFilterKey by rememberSaveable { mutableStateOf("bein") }
     var dismissResume by remember { mutableStateOf<LastPlayed?>(null) }
+    var dismissedUpdateCode by remember {
+        mutableLongStateOf(context.preferences.getLong("dismissed_app_update_code", 0L))
+    }
 
     val channelFilter = remember(channelFilterKey) {
         when {
@@ -353,8 +360,30 @@ internal fun MatchesScreen(
                         tint = White,
                         modifier = Modifier.size(20.dp)
                     )
+                    if (appUpdateState is AppUpdateState.Available) {
+                        Box(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
+                                .size(7.dp)
+                                .background(Lime, CircleShape)
+                        )
+                    }
                 }
             }
+
+            AppUpdateBanner(
+                state = appUpdateState,
+                dismissedCode = dismissedUpdateCode,
+                sidePad = sidePad,
+                onStart = onStartAppUpdate,
+                onCancel = onCancelAppUpdate,
+                onOpenPermission = onOpenInstallPermission,
+                onDismiss = { code ->
+                    dismissedUpdateCode = code
+                    context.preferences.edit().putLong("dismissed_app_update_code", code).apply()
+                }
+            )
 
             AnimatedVisibility(visible = searchOpen) {
                 OutlinedTextField(
@@ -619,6 +648,10 @@ internal fun MatchesScreen(
             SettingsPanel(
                 report = report,
                 busy = busy,
+                appUpdateState = appUpdateState,
+                onStartAppUpdate = onStartAppUpdate,
+                onCancelAppUpdate = onCancelAppUpdate,
+                onOpenInstallPermission = onOpenInstallPermission,
                 refresh = { retry++; onRefresh() },
                 language = changeLanguage,
                 dismiss = { settings = false },

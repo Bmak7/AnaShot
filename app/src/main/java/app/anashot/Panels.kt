@@ -11,6 +11,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -101,6 +102,10 @@ internal fun Sheet(title: String, dismiss: () -> Unit, body: @Composable ColumnS
 internal fun SettingsPanel(
     report: Report,
     busy: Boolean,
+    appUpdateState: AppUpdateState = AppUpdateState.Idle,
+    onStartAppUpdate: (AppRelease) -> Unit = {},
+    onCancelAppUpdate: () -> Unit = {},
+    onOpenInstallPermission: () -> Unit = {},
     refresh: () -> Unit,
     language: () -> Unit,
     dismiss: () -> Unit,
@@ -228,7 +233,244 @@ internal fun SettingsPanel(
                 }
             }
         }
+        AppUpdateSection(
+            state = appUpdateState,
+            onStart = onStartAppUpdate,
+            onCancel = onCancelAppUpdate,
+            onOpenPermission = onOpenInstallPermission
+        )
         ProviderInfo(report, busy, Modifier.fillMaxWidth(), refresh)
+    }
+}
+
+@Composable
+internal fun AppUpdateBanner(
+    state: AppUpdateState,
+    dismissedCode: Long,
+    sidePad: androidx.compose.ui.unit.Dp,
+    onStart: (AppRelease) -> Unit,
+    onCancel: () -> Unit,
+    onOpenPermission: () -> Unit,
+    onDismiss: (Long) -> Unit
+) {
+    val ar = LocalArabic.current
+    val visible = when (state) {
+        is AppUpdateState.Available -> state.release.versionCode != dismissedCode
+        is AppUpdateState.Downloading,
+        is AppUpdateState.Verifying,
+        is AppUpdateState.NeedsInstallPermission,
+        is AppUpdateState.Installing -> true
+        is AppUpdateState.Failed -> state.release != null
+        else -> false
+    }
+    if (!visible) return
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = sidePad, vertical = 6.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = Panel,
+        border = BorderStroke(1.dp, Lime.copy(alpha = 0.35f))
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            when (state) {
+                is AppUpdateState.Available -> {
+                    val rel = state.release
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Label(
+                                tr(
+                                    "AnaShot ${rel.versionName} available · ${formatBytes(rel.sizeBytes)}",
+                                    "تحديث AnaShot ${rel.versionName} متاح · ${formatBytes(rel.sizeBytes)}"
+                                ),
+                                13,
+                                White,
+                                FontWeight.Bold
+                            )
+                            val note = rel.notes(ar)
+                            if (note.isNotBlank()) Label(note, 11, Muted, lines = 2)
+                        }
+                        Action(tr("Update", "تحديث"), primary = true) { onStart(rel) }
+                        Box(
+                            Modifier.size(34.dp).action { onDismiss(rel.versionCode) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Close, tr("Dismiss", "إخفاء"), tint = Muted, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+                is AppUpdateState.Downloading -> {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Label(
+                                tr(
+                                    "Downloading AnaShot ${state.release.versionName}… ${state.percent}%",
+                                    "جارٍ تحميل AnaShot ${state.release.versionName}… ${state.percent}%"
+                                ),
+                                13,
+                                White,
+                                FontWeight.Bold
+                            )
+                            LinearProgressIndicator(
+                                progress = { state.percent / 100f },
+                                modifier = Modifier.fillMaxWidth().height(5.dp),
+                                color = Lime,
+                                trackColor = White.copy(alpha = 0.12f)
+                            )
+                        }
+                        Action(tr("Cancel", "إلغاء")) { onCancel() }
+                    }
+                }
+                is AppUpdateState.Verifying -> {
+                    Label(
+                        tr("Verifying update signature…", "جارٍ التحقق من سلامة التحديث…"),
+                        13,
+                        Lime,
+                        FontWeight.SemiBold
+                    )
+                }
+                is AppUpdateState.NeedsInstallPermission -> {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Label(
+                            tr(
+                                "Allow AnaShot to install updates in Settings, then return here.",
+                                "اسمح لتطبيق AnaShot بتثبيت التحديثات من الإعدادات ثم عد إلى هنا."
+                            ),
+                            12,
+                            White,
+                            lines = 2,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Action(tr("Allow", "سماح"), primary = true) { onOpenPermission() }
+                    }
+                }
+                is AppUpdateState.Installing -> {
+                    Label(
+                        tr("Opening Android installer…", "جارٍ فتح مثبت أندرويد…"),
+                        13,
+                        Lime,
+                        FontWeight.SemiBold
+                    )
+                }
+                is AppUpdateState.Failed -> {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Label(
+                            if (ar) state.messageAr else state.messageEn,
+                            12,
+                            Coral,
+                            lines = 2,
+                            modifier = Modifier.weight(1f)
+                        )
+                        state.release?.let { rel ->
+                            Action(tr("Retry", "إعادة"), primary = true) { onStart(rel) }
+                        }
+                    }
+                }
+                else -> {}
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppUpdateSection(
+    state: AppUpdateState,
+    onStart: (AppRelease) -> Unit,
+    onCancel: () -> Unit,
+    onOpenPermission: () -> Unit
+) {
+    val ar = LocalArabic.current
+    Label(tr("App updates", "تحديثات التطبيق"), 14, Muted)
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Navy,
+        border = BorderStroke(
+            1.dp,
+            if (state is AppUpdateState.Available) Lime.copy(alpha = 0.35f) else White.copy(alpha = 0.08f)
+        )
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Label("AnaShot v${BuildConfig.VERSION_NAME}", 15, White, FontWeight.Bold)
+            when (state) {
+                is AppUpdateState.Idle, is AppUpdateState.UpToDate -> {
+                    Label(tr("You have the latest app version", "لديك أحدث إصدار من التطبيق"), 13, Muted)
+                }
+                is AppUpdateState.Checking -> {
+                    Label(tr("Checking for app updates…", "جارٍ البحث عن تحديثات التطبيق…"), 13, Lime)
+                }
+                is AppUpdateState.Available -> {
+                    val rel = state.release
+                    Label(
+                        tr(
+                            "Version ${rel.versionName} is ready (${formatBytes(rel.sizeBytes)})",
+                            "الإصدار ${rel.versionName} جاهز (${formatBytes(rel.sizeBytes)})"
+                        ),
+                        13,
+                        Lime,
+                        FontWeight.SemiBold
+                    )
+                    val note = rel.notes(ar)
+                    if (note.isNotBlank()) Label(note, 12, Muted, lines = 3)
+                    Action(
+                        tr("Update to v${rel.versionName}", "التحديث إلى v${rel.versionName}"),
+                        Modifier.fillMaxWidth(),
+                        primary = true
+                    ) { onStart(rel) }
+                }
+                is AppUpdateState.Downloading -> {
+                    Label(
+                        tr(
+                            "Downloading… ${state.percent}% (${formatBytes(state.downloadedBytes)} / ${formatBytes(state.totalBytes)})",
+                            "جارٍ التحميل… ${state.percent}% (${formatBytes(state.downloadedBytes)} / ${formatBytes(state.totalBytes)})"
+                        ),
+                        13,
+                        White
+                    )
+                    LinearProgressIndicator(
+                        progress = { state.percent / 100f },
+                        modifier = Modifier.fillMaxWidth().height(6.dp),
+                        color = Lime,
+                        trackColor = White.copy(alpha = 0.12f)
+                    )
+                    Action(tr("Cancel download", "إلغاء التحميل"), Modifier.fillMaxWidth()) { onCancel() }
+                }
+                is AppUpdateState.Verifying -> {
+                    Label(tr("Verifying update integrity & signature…", "جارٍ التحقق من سلامة وتوقيع التحديث…"), 13, Lime)
+                }
+                is AppUpdateState.NeedsInstallPermission -> {
+                    Label(
+                        tr(
+                            "Enable \"Install unknown apps\" for AnaShot, then return here to finish installing.",
+                            "فعّل \"تثبيت التطبيقات غير المعروفة\" لتطبيق AnaShot ثم عد هنا لإكمال التثبيت."
+                        ),
+                        12,
+                        White,
+                        lines = 3
+                    )
+                    Action(tr("Open permission settings", "فتح إعدادات الإذن"), Modifier.fillMaxWidth(), primary = true) {
+                        onOpenPermission()
+                    }
+                }
+                is AppUpdateState.Installing -> {
+                    Label(tr("Confirm the update in Android's installer dialog…", "أكّد التحديث في نافذة أندرويد…"), 13, Lime)
+                }
+                is AppUpdateState.Failed -> {
+                    Label(if (ar) state.messageAr else state.messageEn, 13, Coral, lines = 3)
+                    state.release?.let { rel ->
+                        Action(tr("Retry update", "إعادة المحاولة"), Modifier.fillMaxWidth(), primary = true) {
+                            onStart(rel)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -1,4 +1,5 @@
-"""Assemble a local, verified 0.6.2 pilot distribution without publishing it."""
+"""Assemble a local, verified 0.6.3 pilot distribution without publishing it."""
+import argparse
 import base64
 import json
 import hashlib
@@ -12,15 +13,29 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 TOOLS = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0"
-TAG = "0.6.2-pilot"
+VERSION_CODE = 9
+VERSION_NAME = "0.6.3"
+TAG = f"{VERSION_NAME}-pilot"
+RELEASE_TAG = f"v{TAG}"
 NAME = "AnaShot-" + TAG
 APK = BUILD / (NAME + ".apk")
 OUT = BUILD / "releases" / TAG
 CERT = "e049f05a3e8edb0769fa4b4ff4043b0b64197dd850f75d9e81259cbad3fcbbba"
+NOTES_EN = "1-tap in-app updater, redesigned UI, Layout A player, and self-healing YacineTV (catalog-8)."
+NOTES_AR = "تحديث تلقائي داخل التطبيق بضغطة واحدة، واجهة ومشغل محسّنين، وإصلاح تلقائي لـ YacineTV."
+
+
+def tool_path(name: str) -> Path:
+    if os.name == "nt":
+        for ext in (".exe", ".bat", ".cmd"):
+            candidate = TOOLS / (name + ext)
+            if candidate.exists():
+                return candidate
+    return TOOLS / name
 
 
 def run(*args):
-    return subprocess.check_output(args, text=True, cwd=ROOT)
+    return subprocess.check_output([str(a) for a in args], text=True, cwd=ROOT)
 
 
 def require(condition, message):
@@ -33,12 +48,12 @@ def digest(file):
 
 
 def verify():
-    info = run(TOOLS / "aapt", "dump", "badging", APK)
-    for needle in ("name='app.anashot.pilot' versionCode='8' versionName='0.6.2'",
+    info = run(tool_path("aapt"), "dump", "badging", APK)
+    for needle in (f"name='app.anashot.pilot' versionCode='{VERSION_CODE}' versionName='{VERSION_NAME}'",
                    "sdkVersion:'24'", "\nlaunchable-activity:", "\nleanback-launchable-activity:"):
         require(needle in info, f"Missing expected package metadata {needle}")
     require("application-debuggable" not in info, "Pilot must be non-debuggable")
-    signature = run(TOOLS / "apksigner", "verify", "--print-certs", "--verbose", APK)
+    signature = run(tool_path("apksigner"), "verify", "--print-certs", "--verbose", APK)
     require("Signer #1 certificate SHA-256 digest: " + CERT in signature and
             "Number of signers: 1" in signature, "Unexpected APK signing identity")
     built = ROOT / "app/build/outputs/apk/pilot/app-pilot.apk"
@@ -52,13 +67,51 @@ def verify():
         sig = Path(tmp) / "catalog.sig"
         key.write_bytes(base64.b64decode((ROOT / "app/catalog.pub").read_text()))
         sig.write_bytes(base64.b64decode(signed["signature"]))
-        subprocess.run(["openssl", "dgst", "-sha256", "-verify", key, "-keyform", "DER",
-                        "-signature", sig], input=payload, check=True)
+        subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(key), "-keyform", "DER",
+                        "-signature", str(sig)], input=payload, check=True)
         for item in json.loads(payload)["providers"]:
             jar = archive.read(f"assets/catalog/{item['id']}.jar")
             require(hashlib.sha256(jar).hexdigest() == item["sha256"], "Wrong bundled provider")
-    run("bash", "tools/check_api.sh")
+    if os.name != "nt" and shutil.which("bash"):
+        run("bash", "tools/check_api.sh")
     require(CERT in (ROOT / "release/NOTES.md").read_text(), "Incorrect signing identity in release notes")
+
+
+def sign_update_manifest(sign_key: Path, apk_file: Path, notes_en: str, notes_ar: str) -> str:
+    payload_obj = {
+        "schema": 1,
+        "channel": "pilot",
+        "versionCode": VERSION_CODE,
+        "versionName": VERSION_NAME,
+        "tag": RELEASE_TAG,
+        "minSdk": 24,
+        "apkUrl": f"https://github.com/Bmak7/AnaShot/releases/download/{RELEASE_TAG}/{apk_file.name}",
+        "sha256": digest(apk_file),
+        "sizeBytes": apk_file.stat().st_size,
+        "notesEn": notes_en,
+        "notesAr": notes_ar,
+    }
+    payload_bytes = json.dumps(payload_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    with tempfile.TemporaryDirectory() as tmp:
+        sig_path = Path(tmp) / "update.sig"
+        key_der = Path(tmp) / "catalog.der"
+        subprocess.run(
+            ["openssl", "dgst", "-sha256", "-sign", str(sign_key), "-out", str(sig_path)],
+            input=payload_bytes,
+            check=True,
+        )
+        key_der.write_bytes(base64.b64decode((ROOT / "app/catalog.pub").read_text()))
+        subprocess.run(
+            ["openssl", "dgst", "-sha256", "-verify", str(key_der), "-keyform", "DER",
+             "-signature", str(sig_path)],
+            input=payload_bytes,
+            check=True,
+        )
+        envelope = {
+            "payload": base64.b64encode(payload_bytes).decode("ascii"),
+            "signature": base64.b64encode(sig_path.read_bytes()).decode("ascii"),
+        }
+        return json.dumps(envelope, indent=2) + "\n"
 
 
 def sources(target):
@@ -76,7 +129,7 @@ def sources(target):
         keep |= component in modules and (entry == component + "/build.gradle.kts" or (
             entry.startswith(component + "/src/") and rel.suffix in {".kt", ".xml", ".ts"}))
         keep |= component == "tools" and rel.suffix in {".py", ".sh", ".gradle"}
-        keep |= component == "release" and (rel.suffix in {".md", ".txt"} or
+        keep |= component == "release" and (rel.suffix in {".md", ".txt", ".json"} or
             rel.name in {"Apache-2.0", "MPL-2.0"})
         keep |= entry in {"release/previews/" + file for file in
                           ("phone.png", "tv.png", "channels.png", "extensions.png")}
@@ -98,7 +151,8 @@ def sources(target):
             archive.writestr(item, data, compress_type=zipfile.ZIP_DEFLATED)
 
 
-def package():
+def package(sign_key: Path | None = None):
+    BUILD.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / "app/build/outputs/apk/pilot/app-pilot.apk", APK)
     verify()
     OUT.parent.mkdir(parents=True, exist_ok=True)
@@ -107,6 +161,10 @@ def package():
         shutil.copyfile(APK, stage / APK.name)
         shutil.copyfile(ROOT / "provider-api/build/libs/provider-api.jar", stage / "AnaShot-provider-api-v2.jar")
         shutil.copyfile(ROOT / "release/NOTES.md", stage / "NOTES.md")
+        if sign_key is not None:
+            manifest_text = sign_update_manifest(sign_key, APK, NOTES_EN, NOTES_AR)
+            (stage / "app-update.json").write_text(manifest_text, encoding="utf-8")
+            (ROOT / "release/pilot-update.json").write_text(manifest_text, encoding="utf-8")
         sources(stage / (NAME + "-source.zip"))
         with zipfile.ZipFile(stage / "AnaShot-notices.zip", "w") as archive:
             for file in sorted((ROOT / "release").rglob("*")):
@@ -124,4 +182,7 @@ def package():
 
 
 if __name__ == "__main__":
-    package()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--sign-key", type=Path, default=None, help="RSA private key PEM to sign app-update.json")
+    args = parser.parse_args()
+    package(args.sign_key)

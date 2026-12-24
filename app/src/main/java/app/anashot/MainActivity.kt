@@ -78,8 +78,22 @@ class MainActivity : ComponentActivity() {
         val diagnostics = BuildConfig.LAB && intent.getBooleanExtra("diagnostics", false)
         setContent {
             var useArabic by rememberSaveable { mutableStateOf(arabic) }
+            val updater = remember { AppUpdater.get(applicationContext) }
+            val appUpdateState by updater.state.collectAsState()
             ShotTheme(television, useArabic) {
-                MatchesScreen(report, busy, diagnostics, onRefresh = { update(force = true) }) {
+                MatchesScreen(
+                    report = report,
+                    busy = busy,
+                    diagnostics = diagnostics,
+                    appUpdateState = appUpdateState,
+                    onRefresh = {
+                        update(force = true)
+                        updater.checkForUpdate(force = true)
+                    },
+                    onStartAppUpdate = { release -> updater.startUpdate(this@MainActivity, release) },
+                    onCancelAppUpdate = { updater.cancelDownload() },
+                    onOpenInstallPermission = { updater.openInstallPermissionSettings(this@MainActivity) }
+                ) {
                     useArabic = !useArabic
                     preferences.edit().putBoolean("arabic", useArabic).apply()
                 }
@@ -96,6 +110,12 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         update(force = false)
+        AppUpdater.get(applicationContext).checkForUpdate(force = false)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AppUpdater.get(applicationContext).resumePendingInstallIfPermitted()
     }
 
     private fun update(force: Boolean) {
