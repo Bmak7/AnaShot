@@ -1,4 +1,4 @@
-"""Assemble a local, verified 0.6.5 pilot distribution without publishing it."""
+"""Assemble a local, verified 0.6.6 pilot distribution without publishing it."""
 import argparse
 import base64
 import json
@@ -13,16 +13,16 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 TOOLS = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0"
-VERSION_CODE = 11
-VERSION_NAME = "0.6.5"
+VERSION_CODE = 12
+VERSION_NAME = "0.6.6"
 TAG = f"{VERSION_NAME}-pilot"
 RELEASE_TAG = f"v{TAG}"
 NAME = "AnaShot-" + TAG
 APK = BUILD / (NAME + ".apk")
 OUT = BUILD / "releases" / TAG
 CERT = "e049f05a3e8edb0769fa4b4ff4043b0b64197dd850f75d9e81259cbad3fcbbba"
-NOTES_EN = "Global search across all providers (channels & matches) and dedicated Algeria channels filter with per-provider rails."
-NOTES_AR = "بحث شامل في جميع المصادر (القنوات والمباريات) وتبويب مخصص لقنوات الجزائر مقسم حسب المصدر."
+NOTES_EN = "Android TV D-pad focus polish: full-width Hero card focus, centered Channels filter bar, and deterministic Top Bar navigation (Channels <-> Search <-> Refresh <-> Settings)."
+NOTES_AR = "تحسين التنقل بالريموت على Android TV: تركيز كامل على بطاقة المباراة الرئيسية، توسيط شريط القنوات والجزائر، وتنقل سلس في الشريط العلوي نحو البحث والتحديث والإعدادات."
 
 
 def tool_path(name: str) -> Path:

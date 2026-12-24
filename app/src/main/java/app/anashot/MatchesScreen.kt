@@ -29,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -197,6 +198,11 @@ internal fun MatchesScreen(
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
+    val channelsFilterFocus = remember { FocusRequester() }
+    val channelsTabFocus = remember { FocusRequester() }
+    val searchFocus = remember { FocusRequester() }
+    val refreshFocus = remember { FocusRequester() }
+    val settingsFocus = remember { FocusRequester() }
     val available = games.isNotEmpty()
     val sidePad = if (tv) 40.dp else 16.dp
 
@@ -272,7 +278,16 @@ internal fun MatchesScreen(
                         }
                         Box(
                             Modifier
+                                .then(if (tab == FeedFilter.CHANNELS) Modifier.focusRequester(channelsTabFocus) else Modifier)
                                 .semantics { this.selected = current }
+                                .focusProperties {
+                                    if (tab == FeedFilter.CHANNELS) right = searchFocus
+                                    if (filter == FeedFilter.CHANNELS) {
+                                        down = channelsFilterFocus
+                                    } else if (!loading && available) {
+                                        down = focus
+                                    }
+                                }
                                 .action(fill = Color.Transparent) { filter = tab }
                                 .heightIn(min = 38.dp)
                                 .padding(horizontal = 14.dp),
@@ -324,6 +339,17 @@ internal fun MatchesScreen(
                 Box(
                     Modifier
                         .size(40.dp)
+                        .then(
+                            if (tv) Modifier
+                                .focusRequester(searchFocus)
+                                .focusProperties {
+                                    left = channelsTabFocus
+                                    right = refreshFocus
+                                    if (filter == FeedFilter.CHANNELS) down = channelsFilterFocus
+                                    else if (!loading && available) down = focus
+                                }
+                            else Modifier
+                        )
                         .action {
                             searchOpen = !searchOpen
                             if (!searchOpen) searchQuery = ""
@@ -340,6 +366,17 @@ internal fun MatchesScreen(
                 Box(
                     Modifier
                         .size(40.dp)
+                        .then(
+                            if (tv) Modifier
+                                .focusRequester(refreshFocus)
+                                .focusProperties {
+                                    left = searchFocus
+                                    right = settingsFocus
+                                    if (filter == FeedFilter.CHANNELS) down = channelsFilterFocus
+                                    else if (!loading && available) down = focus
+                                }
+                            else Modifier
+                        )
                         .action {
                             retry++
                             onRefresh()
@@ -360,6 +397,16 @@ internal fun MatchesScreen(
                 Box(
                     Modifier
                         .size(40.dp)
+                        .then(
+                            if (tv) Modifier
+                                .focusRequester(settingsFocus)
+                                .focusProperties {
+                                    left = refreshFocus
+                                    if (filter == FeedFilter.CHANNELS) down = channelsFilterFocus
+                                    else if (!loading && available) down = focus
+                                }
+                            else Modifier
+                        )
                         .action { settings = true },
                     contentAlignment = Alignment.Center
                 ) {
@@ -431,6 +478,7 @@ internal fun MatchesScreen(
                         liveFixtures = liveFixtures,
                         searchQuery = searchQuery,
                         selectedFilter = channelFilter,
+                        filterFocus = channelsFilterFocus,
                         onSelectFilter = { chosen ->
                             channelFilterKey = when (chosen) {
                                 ChannelFilter.BeinSports -> "bein"
@@ -985,20 +1033,29 @@ private fun Hero(
     val ar = LocalArabic.current
     val score = game.match
     val providerCount = game.distinctProviderCount()
+    val heroAction = if (game.broadcasts.isNotEmpty()) watch else details
+    val heroShape = RoundedCornerShape(22.dp)
     Box(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .border(1.dp, White.copy(.11f), RoundedCornerShape(22.dp))
+            .then(
+                if (tv) Modifier
+                    .focusRequester(focus)
+                    .action(heroShape, Color.Transparent, scaleOnTvFocus = true, click = heroAction)
+                else Modifier.clip(heroShape)
+            )
+            .border(1.dp, White.copy(.11f), heroShape)
     ) {
         MatchBackdrop()
-        Box(
-            Modifier
-                .matchParentSize()
-                .pointerInput(game) {
-                    detectTapGestures { details() }
-                }
-        )
+        if (!tv) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .pointerInput(game) {
+                        detectTapGestures { details() }
+                    }
+            )
+        }
         Column(
             Modifier.fillMaxWidth().padding(horizontal = if (tv) 24.dp else 16.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -1077,15 +1134,33 @@ private fun Hero(
                 ).joinToString(" · ")
                 Label(meta, 12, Muted, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
-                Action(
-                    text = if (game.broadcasts.isNotEmpty()) {
-                        if (game.live) tr("Watch", "شاهد") else tr("Open", "فتح")
-                    } else tr("Details", "التفاصيل"),
-                    modifier = Modifier.focusRequester(focus),
-                    primary = game.broadcasts.isNotEmpty(),
-                    icon = if (game.broadcasts.isNotEmpty()) ({ Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp), tint = it) }) else null,
-                    onClick = if (game.broadcasts.isNotEmpty()) watch else details
-                )
+                val ctaText = if (game.broadcasts.isNotEmpty()) {
+                    if (game.live) tr("Watch", "شاهد") else tr("Open", "فتح")
+                } else tr("Details", "التفاصيل")
+                val ctaPrimary = game.broadcasts.isNotEmpty()
+                if (tv) {
+                    Row(
+                        Modifier
+                            .heightIn(min = 38.dp)
+                            .background(if (ctaPrimary) Lime else White.copy(alpha = 0.08f), Pill)
+                            .border(1.dp, if (ctaPrimary) Lime.copy(alpha = 0.4f) else White.copy(alpha = 0.12f), Pill)
+                            .padding(horizontal = 18.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        val ink = if (ctaPrimary) Navy else White
+                        if (ctaPrimary) Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp), tint = ink)
+                        Label(ctaText, 14, ink, FontWeight.Bold)
+                    }
+                } else {
+                    Action(
+                        text = ctaText,
+                        modifier = Modifier.focusRequester(focus),
+                        primary = ctaPrimary,
+                        icon = if (ctaPrimary) ({ Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp), tint = it) }) else null,
+                        onClick = heroAction
+                    )
+                }
             }
         }
     }

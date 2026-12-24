@@ -23,6 +23,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -49,6 +51,7 @@ internal fun Channels(
     liveFixtures: List<Fixture>,
     searchQuery: String,
     selectedFilter: ChannelFilter,
+    filterFocus: FocusRequester = remember { FocusRequester() },
     onSelectFilter: (ChannelFilter) -> Unit,
     bottomPadding: Dp,
     settings: () -> Unit,
@@ -147,35 +150,45 @@ internal fun Channels(
 
     val bodyContent: @Composable () -> Unit = {
         Column(Modifier.fillMaxSize()) {
-            // Channels filter bar: beIN SPORTS first -> Providers -> Algeria
-            Row(
+            // Channels filter bar: beIN SPORTS first -> Providers -> Algeria (centered on TV so D-pad Down from Channels tab lands here)
+            Box(
                 Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = if (tv) sidePad else 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                contentAlignment = if (tv) Alignment.Center else Alignment.CenterStart
             ) {
-                FilterChipPill(
-                    label = "beIN SPORTS",
-                    selected = !searching && effectiveFilter == ChannelFilter.BeinSports,
-                    compact = true
-                ) { onSelectFilter(ChannelFilter.BeinSports) }
-
-                sources.forEach { src ->
-                    val provFilter = ChannelFilter.Provider(src.entry.id)
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(if (tv) 8.dp else 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val beinSelected = effectiveFilter == ChannelFilter.BeinSports
                     FilterChipPill(
-                        label = src.entry.name,
-                        selected = !searching && effectiveFilter == provFilter,
-                        compact = true
-                    ) { onSelectFilter(provFilter) }
-                }
+                        label = "beIN SPORTS",
+                        selected = !searching && beinSelected,
+                        compact = true,
+                        modifier = if (beinSelected) Modifier.focusRequester(filterFocus) else Modifier
+                    ) { onSelectFilter(ChannelFilter.BeinSports) }
 
-                FilterChipPill(
-                    label = tr("Algeria", "الجزائر"),
-                    selected = !searching && effectiveFilter == ChannelFilter.Algeria,
-                    compact = true
-                ) { onSelectFilter(ChannelFilter.Algeria) }
+                    sources.forEach { src ->
+                        val provFilter = ChannelFilter.Provider(src.entry.id)
+                        val provSelected = effectiveFilter == provFilter
+                        FilterChipPill(
+                            label = src.entry.name,
+                            selected = !searching && provSelected,
+                            compact = true,
+                            modifier = if (provSelected) Modifier.focusRequester(filterFocus) else Modifier
+                        ) { onSelectFilter(provFilter) }
+                    }
+
+                    val algeriaSelected = effectiveFilter == ChannelFilter.Algeria
+                    FilterChipPill(
+                        label = tr("Algeria", "الجزائر"),
+                        selected = !searching && algeriaSelected,
+                        compact = true,
+                        modifier = if (algeriaSelected) Modifier.focusRequester(filterFocus) else Modifier
+                    ) { onSelectFilter(ChannelFilter.Algeria) }
+                }
             }
 
             if (!channelsLoading && failedSources.isNotEmpty()) {
@@ -628,13 +641,14 @@ internal fun FilterChipPill(
     label: String,
     selected: Boolean,
     compact: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Surface(
         shape = Pill,
         color = if (selected) Lime else Panel,
         border = BorderStroke(1.dp, if (selected) Lime else White.copy(alpha = 0.10f)),
-        modifier = Modifier.action(Pill, Color.Transparent, click = onClick)
+        modifier = modifier.action(Pill, Color.Transparent, click = onClick)
     ) {
         Label(
             value = label,
