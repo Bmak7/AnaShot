@@ -67,6 +67,11 @@ internal fun ShotTheme(tv: Boolean, arabic: Boolean, content: @Composable () -> 
 }
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        @Volatile
+        private var startupChecked = false
+    }
+
     private val executor = Executors.newSingleThreadExecutor()
     private var report by mutableStateOf(Report("", emptyList()))
     private var busy by mutableStateOf(true)
@@ -109,8 +114,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        update(force = false)
-        AppUpdater.get(applicationContext).checkForUpdate(force = false)
+        val isColdStartup = !startupChecked
+        startupChecked = true
+        update(force = false, ignoreInterval = isColdStartup)
+        AppUpdater.get(applicationContext).checkForUpdate(force = false, ignoreInterval = isColdStartup)
     }
 
     override fun onResume() {
@@ -118,7 +125,7 @@ class MainActivity : ComponentActivity() {
         AppUpdater.get(applicationContext).resumePendingInstallIfPermitted()
     }
 
-    private fun update(force: Boolean) {
+    private fun update(force: Boolean, ignoreInterval: Boolean = false) {
         if (refreshing) return
         refreshing = true
         busy = true
@@ -127,7 +134,7 @@ class MainActivity : ComponentActivity() {
                 val runtime = ProviderRuntime.get(applicationContext)
                 val cached = runtime.restore()
                 runOnUiThread { report = cached }
-                runtime.refresh(force)
+                runtime.refresh(force = force, ignoreInterval = ignoreInterval)
             } catch (_: Exception) {
                 Report("Update interrupted", emptyList(), true)
             }

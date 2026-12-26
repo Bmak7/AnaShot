@@ -9,7 +9,13 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 internal data class Installed(val entry: Entry, val provider: MatchProvider)
-internal data class Report(val message: String, val installed: List<Installed>, val retry: Boolean = false)
+internal data class Report(
+    val message: String,
+    val installed: List<Installed>,
+    val retry: Boolean = false,
+    val revision: Long = 0L,
+    val updated: Boolean = false
+)
 
 /**
  * One writer for foreground refresh and WorkManager. Provider handles already handed
@@ -17,6 +23,7 @@ internal data class Report(val message: String, val installed: List<Installed>, 
  */
 internal class ProviderRuntime private constructor(private val context: Context) {
     companion object {
+        internal const val REFRESH_INTERVAL_MS = 6L * 60 * 60 * 1000L
         @Volatile private var instance: ProviderRuntime? = null
         fun get(context: Context): ProviderRuntime = instance ?: synchronized(this) {
             instance ?: ProviderRuntime(context.applicationContext).also { instance = it }
@@ -37,8 +44,14 @@ internal class ProviderRuntime private constructor(private val context: Context)
         }.getOrNull()
     }
 
-    private fun report(message: String, retry: Boolean = false) =
-        Report(message, loaded.values.sortedBy { it.entry.id }, retry)
+    private fun report(message: String, retry: Boolean = false, updated: Boolean = false) =
+        Report(
+            message = message,
+            installed = loaded.values.sortedBy { it.entry.id },
+            retry = retry,
+            revision = store.getLong("revision", 0L),
+            updated = updated
+        )
 
     @Synchronized
     fun restore(): Report {
@@ -73,10 +86,10 @@ internal class ProviderRuntime private constructor(private val context: Context)
     }
 
     @Synchronized
-    fun refresh(force: Boolean): Report {
+    fun refresh(force: Boolean, ignoreInterval: Boolean = false): Report {
         restore()
         val now = System.currentTimeMillis()
-        if (!force && loaded.isNotEmpty() && now - store.getLong("lastSuccess", 0) in 0 until 900_000L)
+        if (!force && !ignoreInterval && loaded.isNotEmpty() && now - store.getLong("lastSuccess", 0) in 0 until REFRESH_INTERVAL_MS)
             return report("Up to date")
         val envelope = try {
             download(BuildConfig.CATALOG, MAX_CATALOG).toString(Charsets.UTF_8)
@@ -99,6 +112,7 @@ internal class ProviderRuntime private constructor(private val context: Context)
             return report("Catalog rejected")
         }
 
+        val previousRevision = store.getLong("revision", 0L)
         // Explicit revocations and the replay barrier are committed in the same transaction.
         val edit = store.edit().putLong("revision", catalog.revision).putString("hash", catalog.hash)
         for (item in catalog.entries.filter { it.revoked }) {
@@ -110,6 +124,7 @@ internal class ProviderRuntime private constructor(private val context: Context)
 
         val problems = mutableListOf<String>()
         var retry = false
+        var changedAny = catalog.revision > previousRevision
         for (item in catalog.entries.filterNot { it.revoked }) {
             val id = item.id
             val current = loaded[id]?.entry
@@ -132,16 +147,39 @@ internal class ProviderRuntime private constructor(private val context: Context)
                     check(next.putString("active:$id", envelope)
                         .putInt("highest:$id", item.version).putString("digest:$id", item.digest).commit())
                     loaded[id] = candidate
+                    changedAny = true
                 } catch (_: Exception) {
                     problems.add("$id update failed")
                     retry = true
                 }
             }
         }
-        val keep = loaded.values.flatMap { listOfNotNull(it.entry.digest, saved("backup", it.entry.id)?.digest) }
+        val keep = loaded.values.flatMap { listOfNotNull(it.entry.digest, saved("backup", it.entry.id)?.digest) }.toSet()
         directory.listFiles()?.filter { it.nameWithoutExtension !in keep }?.forEach { it.delete() }
+        pruneCodeCache(keep)
         if (!retry && !bundled) store.edit().putLong("lastSuccess", now).apply()
-        return report(problems.joinToString(", ").ifEmpty { "Catalog ${catalog.revision} ready" }, retry)
+        return report(
+            message = problems.joinToString(", ").ifEmpty { "Catalog ${catalog.revision} ready" },
+            retry = retry,
+            updated = changedAny && !bundled && problems.isEmpty()
+        )
+    }
+
+    private fun pruneCodeCache(keepDigests: Set<String>) {
+        val digestRegex = Regex("^[0-9a-f]{64}$")
+        fun sweep(dir: File) {
+            dir.listFiles()?.forEach { child ->
+                if (child.isDirectory) {
+                    sweep(child)
+                } else {
+                    val base = child.name.substringBefore('.')
+                    if (digestRegex.matches(base) && base !in keepDigests) {
+                        child.delete()
+                    }
+                }
+            }
+        }
+        runCatching { sweep(context.codeCacheDir) }
     }
 
     private fun stage(entry: Entry, bundled: Boolean) {

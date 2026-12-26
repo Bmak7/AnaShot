@@ -54,14 +54,36 @@ internal fun dayWindow(now: Long): WindowUtc {
 }
 
 internal suspend fun refreshMatches(
-    sources: List<Installed>, timeout: Long = 20_000, publish: (ScheduleState) -> Unit
+    sources: List<Installed>,
+    timeout: Long = 20_000,
+    cache: LocalFeedCache? = null,
+    publish: (ScheduleState) -> Unit
 ) = coroutineScope {
     val now = System.currentTimeMillis()
     val window = dayWindow(now)
+    if (cache != null) {
+        val cachedListings = withContext(Dispatchers.IO) {
+            sources.mapNotNull { source ->
+                cache.loadMatches(source.entry.id, source.entry.version, now)
+                    ?.let { Listing(source, it) }
+            }
+        }
+        if (cachedListings.isNotEmpty()) {
+            val cachedMerged = withContext(Dispatchers.Default) { aggregate(cachedListings, window, now) }
+            if (cachedMerged.isNotEmpty()) {
+                publish(ScheduleState(cachedMerged, emptyList(), waiting = false, complete = false))
+            }
+        }
+    }
     val ready = Channel<Pair<Int, Listing>>(sources.size)
     sources.forEachIndexed { index, source ->
         launch {
             val matches = providerCall(timeout) { source.provider.listMatches(window).take(500) }
+            if (matches != null && cache != null) {
+                withContext(Dispatchers.IO) {
+                    cache.saveMatches(source.entry.id, source.entry.version, matches)
+                }
+            }
             ready.send(index to Listing(source, matches))
         }
     }

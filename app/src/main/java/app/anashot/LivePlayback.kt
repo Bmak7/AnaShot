@@ -54,6 +54,7 @@ internal class LivePlayback(
     private suspend fun playUntilError(choice: Selection): Failure = coroutineScope {
         val media = networkSource(choice.stream)
         val result = CompletableDeferred<Failure>()
+        var renderedReady = false
         var stall: Job? = null
         var stable: Job? = null
         val listener = object : Player.Listener {
@@ -64,6 +65,7 @@ internal class LivePlayback(
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 stable?.cancel()
                 if (isPlaying) {
+                    renderedReady = true
                     if (BuildConfig.LAB) {
                         val entry = choice.broadcast.source.entry
                         Log.i("AnaShotPlayer", "playing ${entry.id}@${entry.version}")
@@ -78,8 +80,9 @@ internal class LivePlayback(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 stall?.cancel()
                 when (playbackState) {
+                    Player.STATE_READY -> renderedReady = true
                     Player.STATE_BUFFERING -> stall = launch {
-                        delay(15_000)
+                        delay(if (renderedReady) REBUFFER_STALL_MS else INITIAL_STALL_MS)
                         result.complete(Failure.TEMPORARY)
                     }
                     Player.STATE_ENDED -> result.complete(Failure.UNPLAYABLE)
@@ -96,5 +99,10 @@ internal class LivePlayback(
             stall?.cancel()
             stable?.cancel()
         }
+    }
+
+    companion object {
+        private const val INITIAL_STALL_MS = 8_000L
+        private const val REBUFFER_STALL_MS = 15_000L
     }
 }

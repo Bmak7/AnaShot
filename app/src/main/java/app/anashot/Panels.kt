@@ -12,8 +12,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -25,8 +23,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import app.anashot.api.ConfigurableFeed
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
 internal fun Sheet(title: String, dismiss: () -> Unit, body: @Composable ColumnScope.() -> Unit) {
@@ -170,80 +166,20 @@ internal fun SettingsPanel(
         }
 
         Label(tr("Providers", "المصادر"), 14, Muted)
-        for ((entry, provider) in report.installed) {
+        for ((entry, _) in report.installed) {
             val enabled = entry.id !in disabled
-            val url = urls[entry.id].orEmpty()
-            val configurable = provider is ConfigurableFeed
-            val statusText = when {
-                !enabled -> tr("Off", "متوقف")
-                url.isNotBlank() -> tr("Custom link", "رابط مخصص")
-                else -> tr("Active", "نشط")
-            }
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = Navy,
                 border = BorderStroke(1.dp, if (enabled) Lime.copy(alpha = 0.22f) else White.copy(alpha = 0.08f))
             ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Label(entry.name, 16, White, FontWeight.Bold)
-                            Label(statusText, 12, if (enabled) Lime else Muted)
-                        }
-                        Action(if (enabled) tr("On", "مفعّل") else tr("Off", "متوقف"), primary = enabled) {
-                            toggle(entry.id)
-                        }
-                    }
-                    if (configurable) {
-                        var editing by remember(entry.id) { mutableStateOf(false) }
-                        if (!editing) {
-                            Action(
-                                if (url.isNotBlank()) tr("Edit custom link", "تعديل الرابط المخصص")
-                                else tr("Custom link", "رابط مخصص"),
-                                Modifier.fillMaxWidth()
-                            ) { editing = true }
-                        } else {
-                            var text by remember(url) { mutableStateOf(url) }
-                            val parsed = text.trim().toHttpUrlOrNull()
-                            val valid = parsed != null && parsed.isHttps && parsed.username.isEmpty() &&
-                                parsed.password.isEmpty() && parsed.query == null && parsed.fragment == null
-                            Label(
-                                tr(
-                                    "Optional HTTPS link. Leave blank to use the default address.",
-                                    "رابط HTTPS اختياري. اتركه فارغاً لاستخدام العنوان الافتراضي."
-                                ),
-                                13,
-                                Muted,
-                                lines = 3
-                            )
-                            OutlinedTextField(
-                                value = text,
-                                onValueChange = { text = it },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                                placeholder = { Label("https://", 14, Muted) },
-                                isError = text.isNotBlank() && !valid,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = White,
-                                    unfocusedTextColor = White,
-                                    cursorColor = Lime,
-                                    focusedBorderColor = Lime,
-                                    unfocusedBorderColor = White.copy(alpha = 0.18f)
-                                )
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                if (valid || text.isBlank()) {
-                                    Action(tr("Save", "حفظ"), primary = true) {
-                                        save(entry.id, text.trim().trimEnd('/'))
-                                        editing = false
-                                    }
-                                }
-                                Action(tr("Cancel", "إلغاء")) { editing = false }
-                            }
-                        }
+                    Label(entry.name, 16, White, FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Action(if (enabled) tr("On", "مفعّل") else tr("Off", "متوقف"), primary = enabled) {
+                        toggle(entry.id)
                     }
                 }
             }
@@ -495,13 +431,22 @@ private fun ProviderInfo(report: Report, busy: Boolean, modifier: Modifier, refr
     val status = when {
         busy -> tr("Checking for updates…", "جارٍ البحث عن تحديثات…")
         report.message == "Catalog unavailable" -> tr("Offline — using saved providers", "دون اتصال — استخدام المصادر المحفوظة")
+        report.updated && report.revision > 0L ->
+            tr("Updated to Catalog ${report.revision}", "تم التحديث إلى الكتالوج ${report.revision}")
         report.message == "Up to date" -> tr("All providers are up to date", "جميع المصادر محدّثة")
         report.message.startsWith("Catalog ") && report.message.endsWith(" ready") ->
             tr("All providers are up to date", "جميع المصادر محدّثة")
         report.message == "Saved providers" -> tr("Providers ready", "المصادر جاهزة")
         else -> tr("Could not check updates right now", "تعذر التحقق من التحديثات حالياً")
     }
-    Label(status, 14, White, lines = 3)
+    Label(status, 14, if (report.updated) Lime else White, lines = 3)
+    if (report.revision > 0L || report.installed.isNotEmpty()) {
+        val parts = buildList {
+            if (report.revision > 0L) add("Catalog ${report.revision}")
+            report.installed.forEach { add("${it.entry.name} v${it.entry.version}") }
+        }
+        Label(parts.joinToString(" · "), 12, Muted, lines = 2)
+    }
     Action(tr("Check for updates", "البحث عن تحديثات"), modifier, onClick = refresh)
 }
 
@@ -531,6 +476,7 @@ internal fun BroadcastPanel(
     dismiss: () -> Unit,
     selection: Selection? = null,
     channelsLoading: Boolean = false,
+    onOpenStats: (() -> Unit)? = null,
     choose: (Broadcast, Variant?) -> Unit
 ) {
     val ar = LocalArabic.current
@@ -568,6 +514,13 @@ internal fun BroadcastPanel(
                     if (meta.isNotBlank()) Label(meta, 12, Lime)
                 }
             }
+        }
+        if (onOpenStats != null) {
+            Action(
+                text = tr("Goals, assists & stats", "الأهداف والتمريرات والإحصائيات"),
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onOpenStats
+            )
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Label(

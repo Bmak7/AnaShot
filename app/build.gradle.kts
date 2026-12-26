@@ -20,8 +20,8 @@ android {
         applicationId = "app.anashot"
         minSdk = 24
         targetSdk = 35
-        versionCode = overrideVersionCode ?: 13
-        versionName = overrideVersionName ?: "0.6.7"
+        versionCode = overrideVersionCode ?: 14
+        versionName = overrideVersionName ?: "0.6.8"
         buildConfigField("String", "CATALOG", "\"https://github.com/Bmak7/AnaShot-Providers/releases/latest/download/providers.json\"")
         buildConfigField("String", "PUBLIC_KEY", publicKeyLiteral(productionKey))
         buildConfigField("boolean", "LAB", "false")

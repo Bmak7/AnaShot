@@ -16,7 +16,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
@@ -51,6 +54,8 @@ internal fun Channels(
     liveFixtures: List<Fixture>,
     searchQuery: String,
     selectedFilter: ChannelFilter,
+    pinnedKeys: Set<String> = emptySet(),
+    onTogglePin: (String) -> Unit = {},
     filterFocus: FocusRequester = remember { FocusRequester() },
     onSelectFilter: (ChannelFilter) -> Unit,
     bottomPadding: Dp,
@@ -142,7 +147,16 @@ internal fun Channels(
             .map { it.entry.name }
     }
 
-    val hasAnyContent = onAirItems.isNotEmpty() || beinRails.isNotEmpty() || algeriaRails.isNotEmpty() || searched.isNotEmpty()
+    val pinnedChannels = remember(allStations, pinnedKeys, liveKeys, searching) {
+        if (searching || pinnedKeys.isEmpty()) emptyList()
+        else {
+            val matching = allStations.filter { it.normalizedKey in pinnedKeys }
+            if (matching.isEmpty()) emptyList()
+            else aggregateChannels(matching, allStations, liveKeys)
+        }
+    }
+
+    val hasAnyContent = pinnedChannels.isNotEmpty() || onAirItems.isNotEmpty() || beinRails.isNotEmpty() || algeriaRails.isNotEmpty() || searched.isNotEmpty()
 
     val loadingProviders = remember(channelResults, sources) {
         sources.filter { !channelResults.containsKey(it.entry.id) }
@@ -252,14 +266,12 @@ internal fun Channels(
                             ChannelStripCard(
                                 channel = ch,
                                 subtitle = subtitle,
+                                pinned = ch.key in pinnedKeys,
                                 modifier = Modifier.fillMaxWidth(),
                                 onClick = {
                                     handleChannelTap(ch, effectiveFilter, searching = true, play = play, pickSource = pickSource)
                                 },
-                                onLongClick = {
-                                    val program = ch.program()
-                                    if (program.broadcasts.size > 1) pickSource(program)
-                                }
+                                onLongClick = { onTogglePin(ch.key) }
                             )
                         }
                         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -273,6 +285,27 @@ internal fun Channels(
                         contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding),
                         verticalArrangement = Arrangement.spacedBy(20.dp)
                     ) {
+                        if (pinnedChannels.isNotEmpty()) {
+                            item(key = "section:pinned") {
+                                ChannelGroupSection(
+                                    title = tr("Pinned", "المفضلة"),
+                                    count = pinnedChannels.size,
+                                    channels = pinnedChannels,
+                                    cardWidth = cardWidth,
+                                    sidePad = sidePad,
+                                    accent = Lime,
+                                    pinnedKeys = pinnedKeys,
+                                    subtitleFor = { ch -> channelSubtitle(ch, ChannelFilter.BeinSports, searching = true) },
+                                    onTap = { ch ->
+                                        val program = ch.program()
+                                        if (ch.sourceNames.size > 1) pickSource(program)
+                                        else play(program, ch.preferredBroadcast())
+                                    },
+                                    onLongTap = { ch -> onTogglePin(ch.key) }
+                                )
+                            }
+                        }
+
                         if (onAirItems.isNotEmpty()) {
                             item(key = "section:on_air") {
                                 OnAirSection(
@@ -305,12 +338,10 @@ internal fun Channels(
                                     cardWidth = cardWidth,
                                     sidePad = sidePad,
                                     accent = White,
+                                    pinnedKeys = pinnedKeys,
                                     subtitleFor = { rail.provider.entry.name },
                                     onTap = { ch -> play(ch.program(), ch.preferredBroadcast()) },
-                                    onLongTap = { ch ->
-                                        val program = ch.program()
-                                        if (program.broadcasts.size > 1) pickSource(program)
-                                    }
+                                    onLongTap = { ch -> onTogglePin(ch.key) }
                                 )
                             }
                             if (loadingProviders.isNotEmpty()) {
@@ -327,12 +358,10 @@ internal fun Channels(
                                     cardWidth = cardWidth,
                                     sidePad = sidePad,
                                     accent = White,
+                                    pinnedKeys = pinnedKeys,
                                     subtitleFor = { rail.provider.entry.name },
                                     onTap = { ch -> play(ch.program(), ch.preferredBroadcast()) },
-                                    onLongTap = { ch ->
-                                        val program = ch.program()
-                                        if (program.broadcasts.size > 1) pickSource(program)
-                                    }
+                                    onLongTap = { ch -> onTogglePin(ch.key) }
                                 )
                             }
                             if (loadingProviders.isNotEmpty()) {
@@ -349,14 +378,12 @@ internal fun Channels(
                                     cardWidth = cardWidth,
                                     sidePad = sidePad,
                                     accent = if (groupPriority(groupTitle) == 0) Lime else White,
+                                    pinnedKeys = pinnedKeys,
                                     subtitleFor = { ch -> channelSubtitle(ch, effectiveFilter, searching = false) },
                                     onTap = { ch ->
                                         handleChannelTap(ch, effectiveFilter, searching = false, play = play, pickSource = pickSource)
                                     },
-                                    onLongTap = { ch ->
-                                        val program = ch.program()
-                                        if (program.broadcasts.size > 1) pickSource(program)
-                                    }
+                                    onLongTap = { ch -> onTogglePin(ch.key) }
                                 )
                             }
                             if (loadingProviders.isNotEmpty()) {
@@ -552,6 +579,7 @@ private fun ChannelGroupSection(
     cardWidth: Dp,
     sidePad: Dp,
     accent: Color,
+    pinnedKeys: Set<String> = emptySet(),
     subtitleFor: @Composable (AggregatedChannel) -> String,
     onTap: (AggregatedChannel) -> Unit,
     onLongTap: (AggregatedChannel) -> Unit
@@ -576,6 +604,7 @@ private fun ChannelGroupSection(
                 ChannelStripCard(
                     channel = ch,
                     subtitle = subtitleFor(ch),
+                    pinned = ch.key in pinnedKeys,
                     modifier = Modifier.width(cardWidth),
                     onClick = { onTap(ch) },
                     onLongClick = { onLongTap(ch) }
@@ -590,6 +619,7 @@ private fun ChannelGroupSection(
 private fun ChannelStripCard(
     channel: AggregatedChannel,
     subtitle: String,
+    pinned: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onLongClick: () -> Unit
@@ -599,7 +629,7 @@ private fun ChannelStripCard(
     Surface(
         shape = shape,
         color = Panel,
-        border = BorderStroke(1.dp, White.copy(alpha = 0.08f)),
+        border = BorderStroke(1.dp, if (pinned) Lime.copy(alpha = 0.30f) else White.copy(alpha = 0.08f)),
         modifier = modifier
             .then(
                 if (tv) Modifier.action(shape, Panel, scaleOnTvFocus = true, click = onClick)
@@ -619,7 +649,20 @@ private fun ChannelStripCard(
                 size = if (tv) 60.dp else 54.dp
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Label(channel.name, if (tv) 14 else 13, White, FontWeight.Bold)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Label(channel.name, if (tv) 14 else 13, White, FontWeight.Bold, modifier = Modifier.weight(1f))
+                    if (pinned) {
+                        Icon(
+                            Icons.Default.Star,
+                            contentDescription = tr("Pinned", "مثبت"),
+                            tint = Lime,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)

@@ -1,6 +1,11 @@
 package app.anashot
 
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.*
@@ -12,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -47,9 +53,11 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.anashot.api.ChannelProvider
 import app.anashot.api.ChannelsOnly
 import app.anashot.api.ConfigurableFeed
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -93,16 +101,57 @@ internal fun MatchesScreen(
     }
     val sources = active.filterNot { it.provider is ChannelsOnly }
     val channelSources = active.filter { it.provider is ChannelProvider }
+    val feedCache = remember(context) { LocalFeedCache(context.applicationContext.cacheDir) }
     var retry by remember { mutableIntStateOf(0) }
     var feed by remember(sources) { mutableStateOf(ScheduleState(waiting = sources.isNotEmpty())) }
+    var espnEvents by remember { mutableStateOf<List<EspnScoreboardEvent>>(emptyList()) }
+    var espnSheetTarget by remember { mutableStateOf<Pair<Fixture, EspnScoreboardEvent>?>(null) }
     var matchRefreshing by remember { mutableStateOf(false) }
+
+    // Quiet auto-refresh when network reconnects or switches (e.g. WiFi <-> 4G)
+    DisposableEffect(context) {
+        val cm = runCatching {
+            context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        }.getOrNull()
+        var sawInitialNetwork = false
+        var lastKickAt = 0L
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val nowMs = System.currentTimeMillis()
+                if (!sawInitialNetwork) {
+                    sawInitialNetwork = true
+                    return
+                }
+                if (nowMs - lastKickAt >= 3_000L) {
+                    lastKickAt = nowMs
+                    (context as? MainActivity)?.runOnUiThread { retry++ }
+                }
+            }
+        }
+        val registered = if (cm != null) {
+            runCatching {
+                val req = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+                cm.registerNetworkCallback(req, callback)
+                true
+            }.getOrDefault(false)
+        } else {
+            false
+        }
+        onDispose {
+            if (registered && cm != null) {
+                runCatching { cm.unregisterNetworkCallback(callback) }
+            }
+        }
+    }
 
     LaunchedEffect(sources, retry) {
         if (sources.isEmpty()) return@LaunchedEffect
         (context as MainActivity).lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 matchRefreshing = true
-                refreshMatches(sources) { result ->
+                refreshMatches(sources, cache = feedCache) { result ->
                     if (result.complete || !feed.complete || feed.fixtures.isEmpty()) feed = result
                     if (result.complete) matchRefreshing = false
                 }
@@ -112,20 +161,35 @@ internal fun MatchesScreen(
         }
     }
 
-    // Shared background channel cache: preserve last good list per provider across refreshes!
+    // Shared background channel cache: hydrate from version-keyed disk cache immediately, then refresh live.
     val channelResults = remember(channelSources) { mutableStateMapOf<String, List<Station>?>() }
     var channelRefreshDone by remember(channelSources, retry) { mutableIntStateOf(0) }
     LaunchedEffect(channelSources, retry) {
+        withContext(Dispatchers.IO) {
+            channelSources.mapNotNull { source ->
+                if (channelResults.containsKey(source.entry.id)) return@mapNotNull null
+                val cached = feedCache.loadChannels(source.entry.id, source.entry.version) ?: return@mapNotNull null
+                if (cached.isEmpty()) return@mapNotNull null
+                source.entry.id to cached.map { Station(source, it, matchChannelKey(it.name)) }
+            }
+        }.forEach { (id, stations) ->
+            if (!channelResults.containsKey(id)) channelResults[id] = stations
+        }
         coroutineScope {
             for (source in channelSources) launch {
-                val fresh = providerCall(25_000) {
+                val freshChannels = providerCall(25_000) {
                     (source.provider as ChannelProvider).listChannels().asSequence()
                         .filter { it.ref.isNotBlank() && it.name.isNotBlank() }
                         .distinctBy { it.ref }
                         .take(2000)
-                        .map { Station(source, it, matchChannelKey(it.name)) }
                         .toList()
                 }
+                if (!freshChannels.isNullOrEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        feedCache.saveChannels(source.entry.id, source.entry.version, freshChannels)
+                    }
+                }
+                val fresh = freshChannels?.map { Station(source, it, matchChannelKey(it.name)) }
                 val existing = channelResults[source.entry.id]
                 if (!fresh.isNullOrEmpty() || existing.isNullOrEmpty()) {
                     channelResults[source.entry.id] = fresh
@@ -148,6 +212,9 @@ internal fun MatchesScreen(
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var channelFilterKey by rememberSaveable { mutableStateOf("bein") }
+    var pinnedChannels by remember {
+        mutableStateOf(context.preferences.getStringSet("pinned_channels", emptySet()).orEmpty())
+    }
     var dismissResume by remember { mutableStateOf<LastPlayed?>(null) }
     var dismissedUpdateCode by remember {
         mutableLongStateOf(context.preferences.getLong("dismissed_app_update_code", 0L))
@@ -166,16 +233,49 @@ internal fun MatchesScreen(
     val allFailed = sources.isNotEmpty() && feed.failures.size == sources.size
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    val scheduleSelection = remember(feed.fixtures, scheduleSource) {
-        selectScheduleFixtures(feed.fixtures, scheduleSource)
+    val espnByFixtureKey = remember(feed.fixtures, espnEvents) {
+        if (espnEvents.isEmpty()) emptyMap()
+        else feed.fixtures.mapNotNull { fx ->
+            EspnMatchMatcher.matchFixture(fx, espnEvents)?.let { fx.key to it }
+        }.toMap()
+    }
+    val enrichedFeedFixtures = remember(feed.fixtures, espnByFixtureKey) {
+        if (espnByFixtureKey.isEmpty()) feed.fixtures
+        else feed.fixtures.map { fx -> EspnMatchMatcher.enrichFixtureWithEspn(fx, espnByFixtureKey[fx.key]) }
+    }
+
+    val scheduleSelection = remember(enrichedFeedFixtures, scheduleSource) {
+        selectScheduleFixtures(enrichedFeedFixtures, scheduleSource)
     }
     val schedule = scheduleSelection.fixtures
     val liveFixtures = remember(schedule) { schedule.filter { it.live } }
     val liveCount = liveFixtures.size
 
-    val games = remember(filter, schedule, feed.fixtures, searchQuery) {
+    // Smart Live-Only + ETag ESPN polling: fetch once on startup / manual refresh,
+    // and only auto-refresh every 90s while on the Matches tab with at least 1 live/imminent game.
+    val hasLiveOrImminent = remember(schedule, now) {
+        schedule.any { fx ->
+            fx.live || (fx.match.kickoffUtc != null && fx.match.kickoffUtc!! - now in -5 * 60_000L..5 * 60_000L)
+        }
+    }
+    LaunchedEffect(retry) {
+        val freshEspn = EspnClient.getTodayScoreboard(force = retry > 0)
+        if (freshEspn.isNotEmpty()) espnEvents = freshEspn
+    }
+    LaunchedEffect(filter != FeedFilter.CHANNELS, hasLiveOrImminent) {
+        if (filter == FeedFilter.CHANNELS || !hasLiveOrImminent) return@LaunchedEffect
+        (context as MainActivity).lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(90_000)
+                val freshEspn = EspnClient.getTodayScoreboard(force = false)
+                if (freshEspn.isNotEmpty()) espnEvents = freshEspn
+            }
+        }
+    }
+
+    val games = remember(filter, schedule, enrichedFeedFixtures, searchQuery) {
         val q = normalizedToken(searchQuery)
-        val pool = if (q.isNotEmpty()) feed.fixtures.visible(filter) else schedule.visible(filter)
+        val pool = if (q.isNotEmpty()) enrichedFeedFixtures.visible(filter) else schedule.visible(filter)
         pool.filter { fx ->
             q.isEmpty() ||
                 normalizedToken(fx.home(ar)).contains(q) ||
@@ -478,6 +578,12 @@ internal fun MatchesScreen(
                         liveFixtures = liveFixtures,
                         searchQuery = searchQuery,
                         selectedFilter = channelFilter,
+                        pinnedKeys = pinnedChannels,
+                        onTogglePin = { key ->
+                            val next = if (key in pinnedChannels) pinnedChannels - key else pinnedChannels + key
+                            pinnedChannels = next
+                            context.preferences.edit().putStringSet("pinned_channels", next).apply()
+                        },
                         filterFocus = channelsFilterFocus,
                         onSelectFilter = { chosen ->
                             channelFilterKey = when (chosen) {
@@ -577,6 +683,7 @@ internal fun MatchesScreen(
                                     }
                                     else -> {
                                         val featured = enrichFixtureWithChannels(games.first(), allStations)
+                                        val featuredEspn = espnByFixtureKey[featured.key]?.takeIf { it.live || it.finished }
                                         Box(
                                             Modifier
                                                 .onFocusChanged {
@@ -589,7 +696,8 @@ internal fun MatchesScreen(
                                                 now = now,
                                                 focus = focus,
                                                 watch = { openMatch(featured) },
-                                                details = { openMatch(featured) }
+                                                details = { openMatch(featured) },
+                                                onStats = featuredEspn?.let { ev -> { espnSheetTarget = featured to ev } }
                                             )
                                         }
 
@@ -616,7 +724,7 @@ internal fun MatchesScreen(
                                             } else {
                                                 // Unified hairline-separated league groups (clean, zero card spam)
                                                 val leagueGroups = remember(rest, ar) {
-                                                    rest.groupBy { it.league(ar).ifBlank { if (ar) "مباريات أخرى" else "Other Matches" } }
+                                                    rest.groupBy { canonicalLeagueTitle(it.league(ar), ar) }
                                                         .entries.toList()
                                                 }
                                                 Column(
@@ -628,8 +736,10 @@ internal fun MatchesScreen(
                                                             title = leagueTitle,
                                                             matches = leagueMatches,
                                                             allStations = allStations,
+                                                            espnByFixtureKey = espnByFixtureKey,
                                                             now = now,
-                                                            onSelect = { openMatch(it) }
+                                                            onSelect = { openMatch(it) },
+                                                            onStats = { fx, ev -> espnSheetTarget = fx to ev }
                                                         )
                                                     }
                                                 }
@@ -738,14 +848,21 @@ internal fun MatchesScreen(
             }
         }
 
-        feed.fixtures.firstOrNull { it.key == selected }?.let { rawGame ->
+        enrichedFeedFixtures.firstOrNull { it.key == selected }?.let { rawGame ->
             val game = remember(rawGame, allStations) { enrichFixtureWithChannels(rawGame, allStations) }
+            val matchedEspn = espnByFixtureKey[game.key]?.takeIf { it.live || it.finished }
             if (game.broadcasts.isNotEmpty()) {
                 BroadcastPanel(
                     game = game,
                     current = null,
                     dismiss = { selected = null },
-                    channelsLoading = channelsLoading
+                    channelsLoading = channelsLoading,
+                    onOpenStats = matchedEspn?.let { ev ->
+                        {
+                            selected = null
+                            espnSheetTarget = game to ev
+                        }
+                    }
                 ) { chosen, _ ->
                     watch(game, source = chosen)
                 }
@@ -759,11 +876,39 @@ internal fun MatchesScreen(
                 )
             }
         }
+
+        espnSheetTarget?.let { (targetGame, targetEspn) ->
+            EspnMatchSheet(
+                game = targetGame,
+                espnEvent = targetEspn,
+                onWatch = if (targetGame.broadcasts.isNotEmpty()) {
+                    {
+                        espnSheetTarget = null
+                        openMatch(targetGame)
+                    }
+                } else null,
+                onDismiss = { espnSheetTarget = null }
+            )
+        }
     }
 }
 
 private fun Fixture.distinctProviderCount(): Int =
     broadcasts.map { it.source.entry.id }.distinct().size
+
+private fun canonicalLeagueTitle(raw: String, ar: Boolean): String {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return if (ar) "مباريات أخرى" else "Other Matches"
+    val norm = normalizedToken(trimmed)
+    return when {
+        norm == "الدوريالانجليزي" || norm == "الدوريالانجليزيالممتاز" -> "الدوري الإنجليزي الممتاز"
+        norm == "الدوريالاسباني" || norm == "الدوريالاسبانيالممتاز" -> "الدوري الإسباني"
+        norm == "الدوريالايطالي" || norm == "الدوريالايطاليالممتاز" -> "الدوري الإيطالي"
+        norm == "الدوريالالماني" -> "الدوري الألماني"
+        norm == "الدوريالفرنسي" -> "الدوري الفرنسي"
+        else -> trimmed
+    }
+}
 
 @Composable
 private fun ContinueWatchingBar(
@@ -1027,7 +1172,8 @@ private fun Hero(
     now: Long,
     focus: FocusRequester,
     watch: () -> Unit,
-    details: () -> Unit
+    details: () -> Unit,
+    onStats: (() -> Unit)? = null
 ) {
     val tv = LocalTv.current
     val ar = LocalArabic.current
@@ -1153,13 +1299,33 @@ private fun Hero(
                         Label(ctaText, 14, ink, FontWeight.Bold)
                     }
                 } else {
-                    Action(
-                        text = ctaText,
-                        modifier = Modifier.focusRequester(focus),
-                        primary = ctaPrimary,
-                        icon = if (ctaPrimary) ({ Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp), tint = it) }) else null,
-                        onClick = heroAction
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (onStats != null) {
+                            Box(
+                                Modifier
+                                    .size(38.dp)
+                                    .action(CircleShape, White.copy(alpha = 0.08f), click = onStats),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.QueryStats,
+                                    contentDescription = tr("Match stats", "إحصائيات المباراة"),
+                                    tint = White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Action(
+                            text = ctaText,
+                            modifier = Modifier.focusRequester(focus),
+                            primary = ctaPrimary,
+                            icon = if (ctaPrimary) ({ Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp), tint = it) }) else null,
+                            onClick = heroAction
+                        )
+                    }
                 }
             }
         }
@@ -1171,8 +1337,10 @@ private fun LeagueFixtureGroup(
     title: String,
     matches: List<Fixture>,
     allStations: List<Station>,
+    espnByFixtureKey: Map<String, EspnScoreboardEvent>,
     now: Long,
-    onSelect: (Fixture) -> Unit
+    onSelect: (Fixture) -> Unit,
+    onStats: (Fixture, EspnScoreboardEvent) -> Unit
 ) {
     val shape = RoundedCornerShape(18.dp)
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1194,6 +1362,7 @@ private fun LeagueFixtureGroup(
                 matches.forEachIndexed { idx, rawGame ->
                     key(rawGame.key) {
                         val enriched = remember(rawGame, allStations) { enrichFixtureWithChannels(rawGame, allStations) }
+                        val espnEvent = espnByFixtureKey[enriched.key]?.takeIf { it.live || it.finished }
                         if (idx > 0) {
                             Box(
                                 Modifier
@@ -1202,7 +1371,12 @@ private fun LeagueFixtureGroup(
                                     .background(White.copy(alpha = 0.06f))
                             )
                         }
-                        LeagueFixtureRow(enriched, now) { onSelect(enriched) }
+                        LeagueFixtureRow(
+                            game = enriched,
+                            now = now,
+                            onStats = espnEvent?.let { ev -> { onStats(enriched, ev) } },
+                            onClick = { onSelect(enriched) }
+                        )
                     }
                 }
             }
@@ -1211,7 +1385,12 @@ private fun LeagueFixtureGroup(
 }
 
 @Composable
-private fun LeagueFixtureRow(game: Fixture, now: Long, onClick: () -> Unit) {
+private fun LeagueFixtureRow(
+    game: Fixture,
+    now: Long,
+    onStats: (() -> Unit)? = null,
+    onClick: () -> Unit
+) {
     val ar = LocalArabic.current
     val score = game.match
     val providerCount = game.distinctProviderCount()
@@ -1272,26 +1451,46 @@ private fun LeagueFixtureRow(game: Fixture, now: Long, onClick: () -> Unit) {
             }
         }
 
-        // Right-hand channel + provider count
-        Column(
-            Modifier.widthIn(max = 92.dp),
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+        // Right-hand channel + provider count + optional ESPN stats button
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (!game.broadcastChannel.isNullOrBlank()) {
-                Label(game.broadcastChannel!!, 11, White, FontWeight.Bold)
+            Column(
+                Modifier.widthIn(max = 92.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                if (!game.broadcastChannel.isNullOrBlank()) {
+                    Label(game.broadcastChannel!!, 11, White, FontWeight.Bold)
+                }
+                if (providerCount > 0) {
+                    Label(
+                        when (providerCount) {
+                            1 -> tr("1 provider", "مصدر")
+                            2 -> tr("2 providers", "مصدران")
+                            else -> tr("$providerCount providers", "$providerCount مصادر")
+                        },
+                        10,
+                        Dim,
+                        FontWeight.Medium
+                    )
+                }
             }
-            if (providerCount > 0) {
-                Label(
-                    when (providerCount) {
-                        1 -> tr("1 provider", "مصدر")
-                        2 -> tr("2 providers", "مصدران")
-                        else -> tr("$providerCount providers", "$providerCount مصادر")
-                    },
-                    10,
-                    Dim,
-                    FontWeight.Medium
-                )
+            if (onStats != null) {
+                Box(
+                    Modifier
+                        .size(32.dp)
+                        .action(CircleShape, White.copy(alpha = 0.07f), click = onStats),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Default.QueryStats,
+                        contentDescription = tr("Match stats", "إحصائيات المباراة"),
+                        tint = Lime,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     }

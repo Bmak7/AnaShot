@@ -72,7 +72,7 @@ internal class AppUpdater private constructor(private val appContext: Context) {
     private val updatesDir: File
         get() = File(appContext.cacheDir, "updates").apply { mkdirs() }
 
-    fun checkForUpdate(force: Boolean = false) {
+    fun checkForUpdate(force: Boolean = false, ignoreInterval: Boolean = false) {
         val current = _state.value
         if (current is AppUpdateState.Checking ||
             current is AppUpdateState.Downloading ||
@@ -82,7 +82,7 @@ internal class AppUpdater private constructor(private val appContext: Context) {
 
         val now = System.currentTimeMillis()
         val lastChecked = appContext.preferences.getLong(PREF_LAST_CHECK, 0L)
-        if (!force && lastChecked > 0L && now - lastChecked < CHECK_INTERVAL_MS) return
+        if (!force && !ignoreInterval && lastChecked > 0L && now - lastChecked < CHECK_INTERVAL_MS) return
 
         io.execute {
             cleanupOldApks()

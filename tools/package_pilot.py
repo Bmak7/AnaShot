@@ -1,4 +1,4 @@
-"""Assemble a local, verified 0.6.7 pilot distribution without publishing it."""
+"""Assemble a local, verified 0.6.8 pilot distribution without publishing it."""
 import argparse
 import base64
 import json
@@ -13,16 +13,16 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 TOOLS = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0"
-VERSION_CODE = 13
-VERSION_NAME = "0.6.7"
+VERSION_CODE = 14
+VERSION_NAME = "0.6.8"
 TAG = f"{VERSION_NAME}-pilot"
 RELEASE_TAG = f"v{TAG}"
 NAME = "AnaShot-" + TAG
 APK = BUILD / (NAME + ".apk")
 OUT = BUILD / "releases" / TAG
 CERT = "e049f05a3e8edb0769fa4b4ff4043b0b64197dd850f75d9e81259cbad3fcbbba"
-NOTES_EN = "Cleaner player bar: replaced player Settings sheet with a 1-tap Picture-in-Picture icon (phone) and 1-tap Aspect Ratio toggle on both phone and Android TV."
-NOTES_AR = "شريط مشغل أنظف: استبدال نافذة إعدادات المشغل بزر صورة داخل صورة (PiP) بضغطة واحدة على الهاتف وتوفير زر نسبة العرض على الهاتف وAndroid TV."
+NOTES_EN = "ESPN Match Center (goals, assists, cards, live scores & stats), instant cold-start disk cache, startup + 6h update cadence, cleaner Settings, faster failover, pinned favorites, and bundled YacineTV v9."
+NOTES_AR = "مركز المباريات من ESPN (الأهداف والتمريرات الحاسمة والبطاقات والنتائج والإحصائيات)، تشغيل فوري بالتخزين المحلي، فحص التحديثات عند التشغيل وكل 6 ساعات، إعدادات أنظف، تثبيت القنوات المفضلة، وتضمين YacineTV v9."
 
 
 def tool_path(name: str) -> Path:
