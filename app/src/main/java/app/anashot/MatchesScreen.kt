@@ -712,9 +712,13 @@ internal fun MatchesScreen(
                                                                 val enriched = remember(rawGame, allStations) {
                                                                     enrichFixtureWithChannels(rawGame, allStations)
                                                                 }
-                                                                TvMatchCard(enriched, Modifier.weight(1f)) {
-                                                                    openMatch(enriched)
-                                                                }
+                                                                val espnEvent = espnByFixtureKey[enriched.key]?.takeIf { it.live || it.finished }
+                                                                TvMatchCard(
+                                                                    game = enriched,
+                                                                    modifier = Modifier.weight(1f),
+                                                                    onStats = espnEvent?.let { ev -> { espnSheetTarget = enriched to ev } },
+                                                                    onClick = { openMatch(enriched) }
+                                                                )
                                                             }
                                                         }
                                                         repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -1185,7 +1189,7 @@ private fun Hero(
         Modifier
             .fillMaxWidth()
             .then(
-                if (tv) Modifier
+                if (tv && onStats == null) Modifier
                     .focusRequester(focus)
                     .action(heroShape, Color.Transparent, scaleOnTvFocus = true, click = heroAction)
                 else Modifier.clip(heroShape)
@@ -1285,18 +1289,39 @@ private fun Hero(
                 } else tr("Details", "التفاصيل")
                 val ctaPrimary = game.broadcasts.isNotEmpty()
                 if (tv) {
-                    Row(
-                        Modifier
-                            .heightIn(min = 38.dp)
-                            .background(if (ctaPrimary) Lime else White.copy(alpha = 0.08f), Pill)
-                            .border(1.dp, if (ctaPrimary) Lime.copy(alpha = 0.4f) else White.copy(alpha = 0.12f), Pill)
-                            .padding(horizontal = 18.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        val ink = if (ctaPrimary) Navy else White
-                        if (ctaPrimary) Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp), tint = ink)
-                        Label(ctaText, 14, ink, FontWeight.Bold)
+                    if (onStats != null) {
+                        // Two focusable actions side-by-side: D-pad Right (LTR) / Left (RTL) moves Watch <-> Stats
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Action(
+                                text = ctaText,
+                                modifier = Modifier.focusRequester(focus),
+                                primary = ctaPrimary,
+                                icon = if (ctaPrimary) ({ Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp), tint = it) }) else null,
+                                onClick = heroAction
+                            )
+                            Action(
+                                text = tr("Stats", "الإحصائيات"),
+                                icon = { Icon(Icons.Default.QueryStats, null, Modifier.size(18.dp), tint = it) },
+                                onClick = onStats
+                            )
+                        }
+                    } else {
+                        Row(
+                            Modifier
+                                .heightIn(min = 38.dp)
+                                .background(if (ctaPrimary) Lime else White.copy(alpha = 0.08f), Pill)
+                                .border(1.dp, if (ctaPrimary) Lime.copy(alpha = 0.4f) else White.copy(alpha = 0.12f), Pill)
+                                .padding(horizontal = 18.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            val ink = if (ctaPrimary) Navy else White
+                            if (ctaPrimary) Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp), tint = ink)
+                            Label(ctaText, 14, ink, FontWeight.Bold)
+                        }
                     }
                 } else {
                     Row(
@@ -1497,7 +1522,12 @@ private fun LeagueFixtureRow(
 }
 
 @Composable
-private fun TvMatchCard(game: Fixture, modifier: Modifier, onClick: () -> Unit) {
+private fun TvMatchCard(
+    game: Fixture,
+    modifier: Modifier,
+    onStats: (() -> Unit)? = null,
+    onClick: () -> Unit
+) {
     val ar = LocalArabic.current
     val shape = RoundedCornerShape(16.dp)
     val score = game.match
@@ -1505,55 +1535,78 @@ private fun TvMatchCard(game: Fixture, modifier: Modifier, onClick: () -> Unit) 
         game.broadcasts.map { it.source.entry.name }.distinct()
     }
     val providerCount = providerNames.size
-    Surface(
-        shape = shape,
-        color = Panel,
-        border = BorderStroke(1.dp, if (game.live) Coral.copy(alpha = 0.35f) else White.copy(alpha = 0.08f)),
-        modifier = modifier.action(shape, Panel, scaleOnTvFocus = true, click = onClick)
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Label(game.league(ar).ifBlank { tr("Match", "مباراة") }, 12, Lime, FontWeight.Bold, modifier = Modifier.weight(1f))
-                if (game.live) LiveTag(score.minute)
-                else Label(score.kickoffUtc?.let { timeString(it, "HH:mm", ar) } ?: tr("TBC", "—"), 12, White, FontWeight.Bold)
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    TeamCrest(game.homeLogo, game.homeMark, score.home.name, 42.dp)
-                    Spacer(Modifier.height(4.dp))
-                    Label(game.home(ar), 13, White, FontWeight.Bold, center = true, lines = 2)
+        Surface(
+            shape = shape,
+            color = Panel,
+            border = BorderStroke(1.dp, if (game.live) Coral.copy(alpha = 0.35f) else White.copy(alpha = 0.08f)),
+            modifier = Modifier.weight(1f).action(shape, Panel, scaleOnTvFocus = true, click = onClick)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Label(game.league(ar).ifBlank { tr("Match", "مباراة") }, 12, Lime, FontWeight.Bold, modifier = Modifier.weight(1f))
+                    if (game.live) LiveTag(score.minute)
+                    else Label(score.kickoffUtc?.let { timeString(it, "HH:mm", ar) } ?: tr("TBC", "—"), 12, White, FontWeight.Bold)
                 }
-                Label(game.score(ar), if (game.live) 19 else 14, if (game.live) White else Lime, FontWeight.Black, Modifier.padding(horizontal = 8.dp))
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    TeamCrest(game.awayLogo, game.awayMark, score.away.name, 42.dp)
-                    Spacer(Modifier.height(4.dp))
-                    Label(game.away(ar), 13, White, FontWeight.Bold, center = true, lines = 2)
-                }
-            }
-            if (!game.broadcastChannel.isNullOrBlank() || providerCount > 0) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Label(
-                        game.broadcastChannel.orEmpty(),
-                        11,
-                        Muted,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (providerCount > 0) {
-                        Spacer(Modifier.width(8.dp))
-                        SourceBadgePill(
-                            text = when (providerCount) {
-                                1 -> providerNames.first()
-                                2 -> tr("2 providers", "مصدران")
-                                else -> tr("$providerCount providers", "$providerCount مصادر")
-                            },
-                            highlighted = providerCount > 1
-                        )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        TeamCrest(game.homeLogo, game.homeMark, score.home.name, 42.dp)
+                        Spacer(Modifier.height(4.dp))
+                        Label(game.home(ar), 13, White, FontWeight.Bold, center = true, lines = 2)
+                    }
+                    Label(game.score(ar), if (game.live) 19 else 14, if (game.live) White else Lime, FontWeight.Black, Modifier.padding(horizontal = 8.dp))
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        TeamCrest(game.awayLogo, game.awayMark, score.away.name, 42.dp)
+                        Spacer(Modifier.height(4.dp))
+                        Label(game.away(ar), 13, White, FontWeight.Bold, center = true, lines = 2)
                     }
                 }
+                if (!game.broadcastChannel.isNullOrBlank() || providerCount > 0) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Label(
+                            game.broadcastChannel.orEmpty(),
+                            11,
+                            Muted,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (providerCount > 0) {
+                            Spacer(Modifier.width(8.dp))
+                            SourceBadgePill(
+                                text = when (providerCount) {
+                                    1 -> providerNames.first()
+                                    2 -> tr("2 providers", "مصدران")
+                                    else -> tr("$providerCount providers", "$providerCount مصادر")
+                                },
+                                highlighted = providerCount > 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (onStats != null) {
+            // Trailing focusable Stats button: D-pad Right (LTR) / Left (RTL) steps from match card -> Stats
+            Box(
+                Modifier
+                    .size(width = 42.dp, height = 84.dp)
+                    .action(RoundedCornerShape(14.dp), Panel, scaleOnTvFocus = true, click = onStats)
+                    .border(1.dp, Lime.copy(alpha = 0.25f), RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.QueryStats,
+                    contentDescription = tr("Match stats", "إحصائيات المباراة"),
+                    tint = Lime,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }
