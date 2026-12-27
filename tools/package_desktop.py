@@ -7,18 +7,16 @@ from pathlib import Path
 import subprocess
 import time
 
-VERSION_NAME = "0.6.12"
-VERSION_CODE = 16
+VERSION_NAME = "0.6.13"
+VERSION_CODE = 17
 TAG = f"v{VERSION_NAME}-desktop"
 NOTES_EN = (
-    "Floating translucent Top & Bottom overlay player HUD (click middle to hide/show), "
-    "adaptive Stretch/Fit/Zoom aspect modes, smart diff-only match refresh, tab-scoped channel search, "
-    "TOD channels after beIN SPORTS, and built-in Desktop app updater."
+    "Fixes floating translucent overlay clicks (opaque dark glass bars with 80% opacity so every button/slider "
+    "responds reliably), instant cached channel startup (<50ms) with parallel provider refresh, and loading indicator."
 )
 NOTES_AR = (
-    "شريط تحكم علوي وسفلي شفاف فوق الفيديو (اضغط في المنتصف للإخفاء/الإظهار)، "
-    "وضع التمديد التلقائي مع التبديل بين التمديد والملائمة والتكبير، تحديث ذكي للمباريات بدون وميض، "
-    "بحث مخصص داخل المزود المحدد، إظهار قنوات TOD بعد beIN SPORTS، ومحدّث تلقائي لتطبيق الحاسوب."
+    "إصلاح النقر على أزرار الشريط الشفاف فوق الفيديو مع مظهر داكن شبه شفاف، "
+    "تحميل فوري للقنوات من الذاكرة المؤقتة عند الفتح مع تحديث متوازٍ للمزودين."
 )
 
 

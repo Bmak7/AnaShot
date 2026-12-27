@@ -155,9 +155,10 @@ internal fun DesktopPlayerOverlay(
             add(canvas, BorderLayout.CENTER)
         }
 
+        val navyAwt = java.awt.Color(7, 12, 18)
         val topPanel = ComposePanel().apply {
-            isOpaque = false
-            background = java.awt.Color(0, 0, 0, 0)
+            isOpaque = true
+            background = navyAwt
             setContent {
                 FloatingTopHudBar(
                     session = currentSession,
@@ -169,15 +170,16 @@ internal fun DesktopPlayerOverlay(
         }
         val topWin = JWindow(videoWin).apply {
             focusableWindowState = false
-            runCatching { background = java.awt.Color(0, 0, 0, 0) }
-            contentPane.background = java.awt.Color(0, 0, 0, 0)
+            background = navyAwt
+            contentPane.background = navyAwt
+            runCatching { opacity = 0.78f }
             layout = BorderLayout()
             add(topPanel, BorderLayout.CENTER)
         }
 
         val bottomPanel = ComposePanel().apply {
-            isOpaque = false
-            background = java.awt.Color(0, 0, 0, 0)
+            isOpaque = true
+            background = navyAwt
             setContent {
                 FloatingBottomHudBar(
                     session = currentSession,
@@ -224,8 +226,9 @@ internal fun DesktopPlayerOverlay(
         }
         val bottomWin = JWindow(videoWin).apply {
             focusableWindowState = false
-            runCatching { background = java.awt.Color(0, 0, 0, 0) }
-            contentPane.background = java.awt.Color(0, 0, 0, 0)
+            background = navyAwt
+            contentPane.background = navyAwt
+            runCatching { opacity = 0.82f }
             layout = BorderLayout()
             add(bottomPanel, BorderLayout.CENTER)
         }
@@ -450,11 +453,7 @@ private fun FloatingTopHudBar(
     Row(
         Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color.Black.copy(alpha = 0.86f), Color.Black.copy(alpha = 0.42f), Color.Transparent)
-                )
-            )
+            .background(Navy)
             .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -585,11 +584,7 @@ private fun FloatingBottomHudBar(
     Column(
         Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.68f), Color.Black.copy(alpha = 0.90f))
-                )
-            )
+            .background(Navy)
             .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.Bottom
     ) {

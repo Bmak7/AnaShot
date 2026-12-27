@@ -77,6 +77,7 @@ internal fun DesktopApp(
     var report by remember { mutableStateOf(DesktopProviderReport("Loading...", emptyList())) }
     var scheduleState by remember { mutableStateOf(ScheduleState()) }
     var stations by remember { mutableStateOf<List<Station>>(emptyList()) }
+    var channelsLoading by remember { mutableStateOf(false) }
     var espnEvents by remember { mutableStateOf<List<EspnScoreboardEvent>>(emptyList()) }
     var matchFilter by remember { mutableStateOf(FeedFilter.ALL) }
     var channelFilter by remember { mutableStateOf<ChannelFilter>(ChannelFilter.BeinSports) }
@@ -116,27 +117,45 @@ internal fun DesktopApp(
             }
         }
         scope.launch {
-            val loaded = withContext(Dispatchers.IO) {
-                val now = System.currentTimeMillis()
-                val out = mutableListOf<Station>()
-                for (src in currentSources) {
-                    val chProvider = src.provider as? ChannelProvider ?: continue
+            channelsLoading = true
+            val now = System.currentTimeMillis()
+            val channelProviders = currentSources.filter { it.provider is ChannelProvider }
+            val byProvider = linkedMapOf<String, List<Station>>()
+
+            // 1. Immediately publish cached channels (<50ms) so the Channels screen is never blank on startup
+            val cachedMap = withContext(Dispatchers.IO) {
+                val m = linkedMapOf<String, List<Station>>()
+                for (src in channelProviders) {
                     val cached = feedCache.loadChannels(src.entry.id, src.entry.version, now)
-                    val liveList = runCatching { chProvider.listChannels() }.getOrNull()
-                    val finalCh = if (!liveList.isNullOrEmpty()) {
-                        feedCache.saveChannels(src.entry.id, src.entry.version, liveList, now)
-                        liveList
-                    } else {
-                        cached.orEmpty()
-                    }
-                    finalCh.forEach { ch ->
-                        val key = matchChannelKey(ch.name)
-                        out.add(Station(src, ch, key))
+                    if (!cached.isNullOrEmpty()) {
+                        m[src.entry.id] = cached.map { ch -> Station(src, ch, matchChannelKey(ch.name)) }
                     }
                 }
-                out
+                m
             }
-            stations = loaded
+            if (cachedMap.isNotEmpty()) {
+                byProvider.putAll(cachedMap)
+                stations = channelProviders.flatMap { byProvider[it.entry.id].orEmpty() }
+            }
+
+            // 2. Refresh all providers in parallel and update UI incrementally as each finishes
+            val jobs = channelProviders.map { src ->
+                launch {
+                    val chProvider = src.provider as ChannelProvider
+                    val liveList = withContext(Dispatchers.IO) {
+                        runCatching { chProvider.listChannels() }.getOrNull()
+                    }
+                    if (!liveList.isNullOrEmpty()) {
+                        withContext(Dispatchers.IO) {
+                            feedCache.saveChannels(src.entry.id, src.entry.version, liveList, System.currentTimeMillis())
+                        }
+                        byProvider[src.entry.id] = liveList.map { ch -> Station(src, ch, matchChannelKey(ch.name)) }
+                        stations = channelProviders.flatMap { byProvider[it.entry.id].orEmpty() }
+                    }
+                }
+            }
+            jobs.forEach { it.join() }
+            channelsLoading = false
         }
         scope.launch {
             espnEvents = EspnClient.getTodayScoreboard(force = false)
@@ -403,6 +422,7 @@ internal fun DesktopApp(
 
                         DesktopTab.CHANNELS -> DesktopChannelsView(
                             stations = stations,
+                            loading = channelsLoading && stations.isEmpty(),
                             fixtures = enrichedFixtures.map { it.first },
                             providers = activeSources,
                             filter = channelFilter,
@@ -882,6 +902,7 @@ private fun MatchCardDesktop(
 @Composable
 private fun DesktopChannelsView(
     stations: List<Station>,
+    loading: Boolean,
     fixtures: List<Fixture>,
     providers: List<Installed>,
     filter: ChannelFilter,
@@ -1001,6 +1022,13 @@ private fun DesktopChannelsView(
         }
 
         Spacer(Modifier.height(16.dp))
+
+        if (loading) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Lime)
+            }
+            return
+        }
 
         LazyColumn(
             Modifier.fillMaxSize(),
