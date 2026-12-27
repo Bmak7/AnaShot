@@ -15,7 +15,9 @@ import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 
-fun main() = application {
+fun main() = launchApp()
+
+fun launchApp() = application {
     val settingsStore = remember { DesktopSettingsStore() }
     val runtime = remember { DesktopProviderRuntime() }
     val initialSettings = remember { settingsStore.load() }

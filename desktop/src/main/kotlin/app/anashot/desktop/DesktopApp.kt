@@ -1348,8 +1348,23 @@ private fun DesktopSettingsView(
                                     color = Lime,
                                     modifier = Modifier.clickable { onInstallAppUpdate(rel) }
                                 ) {
+                                    val sizeBytes = rel.effectiveDownloadBytes()
+                                    val sizeLabel = if (sizeBytes > 0L) {
+                                        if (sizeBytes < 1024L * 1024L) {
+                                            " (${(sizeBytes / 1024L).coerceAtLeast(1L)} KB)"
+                                        } else {
+                                            " (${String.format("%.1f MB", sizeBytes / (1024.0 * 1024.0))})"
+                                        }
+                                    } else {
+                                        ""
+                                    }
+                                    val actionText = if (rel.canApplyPatch()) {
+                                        if (ar) "تحديث سريع وإعادة التشغيل$sizeLabel" else "Quick Update & Restart$sizeLabel"
+                                    } else {
+                                        if (ar) "تحميل وتثبيت الآن$sizeLabel" else "Download & Install$sizeLabel"
+                                    }
                                     Text(
-                                        if (ar) "تحميل وتثبيت الآن" else "Download & Install",
+                                        actionText,
                                         color = Navy,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
