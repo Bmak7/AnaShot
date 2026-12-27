@@ -7,16 +7,14 @@ from pathlib import Path
 import subprocess
 import time
 
-VERSION_NAME = "0.6.13"
-VERSION_CODE = 17
+VERSION_NAME = "0.6.14"
+VERSION_CODE = 18
 TAG = f"v{VERSION_NAME}-desktop"
 NOTES_EN = (
-    "Fixes floating translucent overlay clicks (opaque dark glass bars with 80% opacity so every button/slider "
-    "responds reliably), instant cached channel startup (<50ms) with parallel provider refresh, and loading indicator."
+    "In-app installer upgrades now remember your custom install drive/folder (INSTALLDIR) instead of resetting to C:\\Program Files\\AnaShot."
 )
 NOTES_AR = (
-    "إصلاح النقر على أزرار الشريط الشفاف فوق الفيديو مع مظهر داكن شبه شفاف، "
-    "تحميل فوري للقنوات من الذاكرة المؤقتة عند الفتح مع تحديث متوازٍ للمزودين."
+    "تحديث التطبيق يحفظ الآن مجلد وقرص التثبيت المخصص تلقائياً بدلاً من إعادته إلى C:\\Program Files\\AnaShot."
 )
 
 

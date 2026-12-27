@@ -13,16 +13,16 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 TOOLS = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0"
-VERSION_CODE = 15
-VERSION_NAME = "0.6.9"
+VERSION_CODE = 16
+VERSION_NAME = "0.6.10"
 TAG = f"{VERSION_NAME}-pilot"
 RELEASE_TAG = f"v{TAG}"
 NAME = "AnaShot-" + TAG
 APK = BUILD / (NAME + ".apk")
 OUT = BUILD / "releases" / TAG
 CERT = "e049f05a3e8edb0769fa4b4ff4043b0b64197dd850f75d9e81259cbad3fcbbba"
-NOTES_EN = "Android TV D-pad Stats navigation: press Right (LTR) or Left (RTL) on any live Hero or grid match card to focus the ESPN Match Stats & Goals button directly."
-NOTES_AR = "تحسين التنقل على Android TV: اضغط يمين (للإنجليزية) أو يسار (للعربية) على أي مباراة مباشرة للوصول مباشرة إلى زر الأهداف والإحصائيات."
+NOTES_EN = "4K live streaming smoothness fix (exact 1.00x live speed lock, 64 MB adaptive buffer, 18s transfer-aware stall watchdog), TOD 1-6 channels ranked right after beIN SPORTS, tab-scoped channel search, and bundled catalog-13."
+NOTES_AR = "تحسين بث 4K المباشر ومنع التقطيع (قفل سرعة البث عند 1.00x وذاكرة تخزين مؤقت 64 ميجابايت)، إضافة قنوات TOD بعد beIN SPORTS مباشرة، تحسين البحث داخل كل تبويب، وتضمين كتالوج المزودين 13."
 
 
 def tool_path(name: str) -> Path:

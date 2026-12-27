@@ -177,7 +177,7 @@ internal object DesktopAppUpdater {
         result.onSuccess { file ->
             _state.value = DesktopAppUpdateState.ReadyToInstall(release, file)
             runCatching {
-                ProcessBuilder(file.absolutePath).start()
+                ProcessBuilder(buildInstallerCommand(file)).start()
                 onExitApp()
             }.onFailure { err ->
                 _state.value = DesktopAppUpdateState.Error("Downloaded, failed to launch installer: ${err.message}")
@@ -185,6 +185,47 @@ internal object DesktopAppUpdater {
         }.onFailure { err ->
             _state.value = DesktopAppUpdateState.Error(err.message ?: "Download failed")
         }
+    }
+
+    internal fun detectInstallDir(
+        appPathProperty: String? = System.getProperty("jpackage.app-path"),
+        codeSourceFile: File? = runCatching {
+            File(DesktopAppUpdater::class.java.protectionDomain.codeSource.location.toURI())
+        }.getOrNull()
+    ): File? {
+        val fromAppPath = appPathProperty?.trim()?.trim('\'', '"')
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { File(it) }
+            ?.takeIf { it.name.equals("AnaShot.exe", ignoreCase = true) && it.parentFile?.isDirectory == true }
+            ?.parentFile
+        if (fromAppPath != null) return fromAppPath
+
+        val appDir = codeSourceFile?.parentFile
+        val rootDir = appDir?.parentFile
+        if (appDir?.name.equals("app", ignoreCase = true) &&
+            rootDir != null &&
+            File(rootDir, "AnaShot.exe").isFile
+        ) {
+            return rootDir
+        }
+        return null
+    }
+
+    internal fun buildInstallerCommand(
+        installerExe: File,
+        installDir: File? = detectInstallDir()
+    ): List<String> {
+        val cmd = mutableListOf(installerExe.absolutePath)
+        val raw = installDir?.absolutePath?.trim()
+        if (!raw.isNullOrEmpty()) {
+            // Avoid trailing backslash before closing quote in Windows CommandLineToArgvW / msiexec.
+            val cleaned = raw.trimEnd('\\', '/')
+            if (cleaned.isNotEmpty()) {
+                val value = if (cleaned.endsWith(":")) "$cleaned\\" else cleaned
+                cmd += "INSTALLDIR=$value"
+            }
+        }
+        return cmd
     }
 
     private fun validateReleaseUrl(location: String) {
