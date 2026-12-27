@@ -110,8 +110,20 @@ internal fun Channels(
 
     val aggregated = remember(allStations, allSportsStations, effectiveFilter, liveKeys, searching) {
         if (searching) {
-            // Search always spans all active providers and all channels (sports + Algeria + general).
-            aggregateChannels(allStations, allStations, liveKeys)
+            when (effectiveFilter) {
+                is ChannelFilter.Provider -> {
+                    val ownAll = allStations.filter { it.source.entry.id == effectiveFilter.id }
+                    aggregateChannels(ownAll, allStations, liveKeys, preferredProviderId = effectiveFilter.id)
+                }
+                ChannelFilter.BeinSports -> {
+                    val bein = allSportsStations.filter { it.isBein }
+                    aggregateChannels(bein, allSportsStations, liveKeys)
+                }
+                ChannelFilter.Algeria -> {
+                    val dz = allStations.filter { it.isAlgeria }
+                    aggregateChannels(dz, allStations, liveKeys)
+                }
+            }
         } else {
             when (effectiveFilter) {
                 ChannelFilter.BeinSports, ChannelFilter.Algeria -> emptyList()

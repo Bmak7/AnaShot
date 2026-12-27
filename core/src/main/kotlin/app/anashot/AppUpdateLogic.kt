@@ -8,10 +8,10 @@ import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.util.Locale
 
-internal const val MAX_UPDATE_MANIFEST_BYTES = 64 * 1024
-internal const val MAX_UPDATE_APK_BYTES = 80L * 1024 * 1024
+const val MAX_UPDATE_MANIFEST_BYTES = 64 * 1024
+const val MAX_UPDATE_APK_BYTES = 80L * 1024 * 1024
 
-internal data class AppRelease(
+data class AppRelease(
     val channel: String,
     val versionCode: Long,
     val versionName: String,
@@ -26,7 +26,7 @@ internal data class AppRelease(
     fun notes(arabic: Boolean): String = if (arabic) notesAr.ifBlank { notesEn } else notesEn.ifBlank { notesAr }
 }
 
-internal fun isAllowedUpdateManifestUrl(location: String, allowLocalhost: Boolean = false): Boolean {
+fun isAllowedUpdateManifestUrl(location: String, allowLocalhost: Boolean = false): Boolean {
     val url = runCatching { URL(location) }.getOrNull() ?: return false
     if (url.userInfo != null) return false
     if (allowLocalhost && url.protocol == "http" && url.host == "127.0.0.1" && url.port in 1024..65535) {
@@ -42,7 +42,7 @@ internal fun isAllowedUpdateManifestUrl(location: String, allowLocalhost: Boolea
         host.endsWith(".githubusercontent.com")
 }
 
-internal fun isAllowedUpdateApkUrl(location: String, allowLocalhost: Boolean = false): Boolean {
+fun isAllowedUpdateApkUrl(location: String, allowLocalhost: Boolean = false): Boolean {
     val url = runCatching { URL(location) }.getOrNull() ?: return false
     if (url.userInfo != null) return false
     if (allowLocalhost && url.protocol == "http" && url.host == "127.0.0.1" && url.port in 1024..65535) {
@@ -57,7 +57,7 @@ internal fun isAllowedUpdateApkUrl(location: String, allowLocalhost: Boolean = f
         host.endsWith(".githubusercontent.com")
 }
 
-internal fun verifySignedAppRelease(
+fun verifySignedAppRelease(
     envelope: String,
     publicKeyBase64: String,
     expectedChannel: String,
@@ -116,7 +116,7 @@ internal fun verifySignedAppRelease(
     )
 }
 
-internal fun formatBytes(bytes: Long): String {
+fun formatBytes(bytes: Long): String {
     if (bytes < 1024L) return "$bytes B"
     val kb = bytes / 1024.0
     if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb)
@@ -124,7 +124,7 @@ internal fun formatBytes(bytes: Long): String {
     return String.format(Locale.US, "%.1f MB", mb)
 }
 
-internal fun decodeBase64Strict(input: String): ByteArray {
+fun decodeBase64Strict(input: String): ByteArray {
     val clean = buildString(input.length) {
         for (c in input) {
             if (!c.isWhitespace()) append(c)

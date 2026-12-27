@@ -9,15 +9,15 @@ import kotlin.math.abs
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 
-internal data class Broadcast(
+data class Broadcast(
     val source: Installed,
     val ref: String,
     val label: String? = null,
     val qualityLabel: String? = null,
     val qualityRank: Int = 0
 )
-internal data class Listing(val source: Installed, val matches: List<Match>?)
-internal data class ScheduleState(
+data class Listing(val source: Installed, val matches: List<Match>?)
+data class ScheduleState(
     val fixtures: List<Fixture> = emptyList(),
     val failures: List<String> = emptyList(),
     val waiting: Boolean = true,
@@ -29,7 +29,7 @@ private val workers = Executors.newFixedThreadPool(6) { runnable ->
 }
 
 // Stop waiting even when a blocking plug-in ignores interruption. Never run it on the UI thread.
-internal suspend fun <T> providerCall(timeout: Long = 20_000, block: () -> T): T? =
+suspend fun <T> providerCall(timeout: Long = 20_000, block: () -> T): T? =
     withTimeoutOrNull(timeout) {
         suspendCancellableCoroutine { continuation ->
             val task = workers.submit {
@@ -40,7 +40,7 @@ internal suspend fun <T> providerCall(timeout: Long = 20_000, block: () -> T): T
         }
     }
 
-internal fun dayWindow(now: Long): WindowUtc {
+fun dayWindow(now: Long): WindowUtc {
     val day = Calendar.getInstance().apply {
         timeInMillis = now
         set(Calendar.HOUR_OF_DAY, 0)
@@ -53,7 +53,7 @@ internal fun dayWindow(now: Long): WindowUtc {
     return WindowUtc(start, day.timeInMillis)
 }
 
-internal suspend fun refreshMatches(
+suspend fun refreshMatches(
     sources: List<Installed>,
     timeout: Long = 20_000,
     cache: LocalFeedCache? = null,
@@ -102,7 +102,7 @@ internal suspend fun refreshMatches(
 private val DIACRITICS_REGEX = Regex("[\\p{M}ـ]")
 private val CLUB_PREFIX_REGEX = Regex("\\b(fc|cf|sc|ac|afc|club)\\b")
 
-internal fun normalizedToken(text: String?): String {
+fun normalizedToken(text: String?): String {
     val base = Normalizer.normalize(text.orEmpty(), Normalizer.Form.NFKC)
         .replace(DIACRITICS_REGEX, "")
         .replace(".", "")
@@ -138,7 +138,7 @@ private data class Event(val source: Installed, val match: Match) {
     }
 }
 
-internal fun aggregate(results: List<Listing>, window: WindowUtc, now: Long): List<Fixture> {
+fun aggregate(results: List<Listing>, window: WindowUtc, now: Long): List<Fixture> {
     val groups = mutableListOf<MutableList<Event>>()
     for ((source, matches) in results) {
         val events = matches.orEmpty().distinctBy { it.eventRef }.filter { match ->
@@ -203,7 +203,7 @@ internal fun aggregate(results: List<Listing>, window: WindowUtc, now: Long): Li
     }
 }
 
-internal data class ScheduleSelection(
+data class ScheduleSelection(
     val fixtures: List<Fixture>,
     val activeProviderId: String?,
     val fellBack: Boolean
@@ -213,7 +213,7 @@ internal data class ScheduleSelection(
  * Selects a single primary schedule source to prevent duplicate match cards across providers.
  * Falls back automatically when the preferred source has no visible fixtures (or is disabled).
  */
-internal fun selectScheduleFixtures(
+fun selectScheduleFixtures(
     fixtures: List<Fixture>,
     preferredProviderId: String,
     fallbackOrder: List<String> = listOf("yacine", "oscar", "genraltv")

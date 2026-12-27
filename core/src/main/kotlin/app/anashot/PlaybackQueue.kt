@@ -2,18 +2,18 @@ package app.anashot
 
 import app.anashot.api.Stream
 
-internal enum class Failure { EXPIRED, TEMPORARY, BEHIND_LIVE, UNPLAYABLE }
+enum class Failure { EXPIRED, TEMPORARY, BEHIND_LIVE, UNPLAYABLE }
 
-internal fun classifyFailure(code: Int?, behindLive: Boolean, io: Boolean): Failure = when {
+fun classifyFailure(code: Int?, behindLive: Boolean, io: Boolean): Failure = when {
     behindLive -> Failure.BEHIND_LIVE
     code == 401 || code == 403 || code == 410 -> Failure.EXPIRED
     code == 408 || code == 429 || code in 500..599 || (code == null && io) -> Failure.TEMPORARY
     else -> Failure.UNPLAYABLE
 }
 
-internal data class Variant(val quality: String?, val commentary: String?)
-internal val Stream.variant get() = Variant(quality, commentary)
-internal data class Selection(val broadcast: Broadcast, val stream: Stream, val variants: List<Variant>)
+data class Variant(val quality: String?, val commentary: String?)
+val Stream.variant get() = Variant(quality, commentary)
+data class Selection(val broadcast: Broadcast, val stream: Stream, val variants: List<Variant>)
 
 /**
  * Orders broadcasts for automatic failover with provider diversity first:
@@ -21,7 +21,7 @@ internal data class Selection(val broadcast: Broadcast, val stream: Stream, val 
  * 2) Highest-quality broadcast from each OTHER provider
  * 3) Remaining lower-quality mirrors as final fallback
  */
-internal fun orderFailoverBroadcasts(sources: List<Broadcast>, preferred: Broadcast): List<Broadcast> {
+fun orderFailoverBroadcasts(sources: List<Broadcast>, preferred: Broadcast): List<Broadcast> {
     val deduped = (listOf(preferred) + sources).distinctBy { it.source.entry.id to it.ref }
     val preferredId = preferred.source.entry.id
     val othersPrimary = deduped
@@ -40,7 +40,7 @@ internal fun orderFailoverBroadcasts(sources: List<Broadcast>, preferred: Broadc
  * Owned by one explicit play request. Only handles from that match can be used.
  * Never reset the budget just because a manifest loaded or a frame rendered.
  */
-internal class PlaybackQueue(
+class PlaybackQueue(
     sources: List<Broadcast>,
     preferred: Broadcast,
     private val preference: Variant,

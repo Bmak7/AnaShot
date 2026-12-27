@@ -8,7 +8,7 @@ import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.abs
 
-internal data class EspnScoreboardEvent(
+data class EspnScoreboardEvent(
     val eventId: String,
     val homeName: String,
     val awayName: String,
@@ -23,9 +23,9 @@ internal data class EspnScoreboardEvent(
     val statusDetail: String
 )
 
-internal enum class EspnEventKind { GOAL, OWN_GOAL, PENALTY, YELLOW_CARD, RED_CARD }
+enum class EspnEventKind { GOAL, OWN_GOAL, PENALTY, YELLOW_CARD, RED_CARD }
 
-internal data class EspnMatchEvent(
+data class EspnMatchEvent(
     val minute: String,
     val kind: EspnEventKind,
     val isHome: Boolean,
@@ -34,7 +34,7 @@ internal data class EspnMatchEvent(
     val assistName: String? = null
 )
 
-internal data class EspnStatRow(
+data class EspnStatRow(
     val key: String,
     val labelEn: String,
     val labelAr: String,
@@ -42,7 +42,7 @@ internal data class EspnStatRow(
     val awayValue: String
 )
 
-internal data class EspnMatchSummary(
+data class EspnMatchSummary(
     val eventId: String,
     val homeName: String,
     val awayName: String,
@@ -54,7 +54,7 @@ internal data class EspnMatchSummary(
     val stats: List<EspnStatRow>
 )
 
-internal object EspnMatchMatcher {
+object EspnMatchMatcher {
     private val ISO_FORMATS = listOf(
         "yyyy-MM-dd'T'HH:mm'Z'",
         "yyyy-MM-dd'T'HH:mm:ss'Z'",
@@ -450,7 +450,7 @@ internal object EspnMatchMatcher {
         return fixture.copy(match = updatedMatch)
     }
 
-    internal fun canonicalLatin(raw: String): String {
+    fun canonicalLatin(raw: String): String {
         val cleaned = Normalizer.normalize(raw.trim(), Normalizer.Form.NFKC)
             .replace(DIACRITICS_REGEX, "")
             .lowercase(Locale.ROOT)
@@ -529,7 +529,7 @@ internal object EspnMatchMatcher {
         return tokens.joinToString(" ")
     }
 
-    internal fun teamSimilarity(a: String, b: String): Double {
+    fun teamSimilarity(a: String, b: String): Double {
         if (a.isBlank() || b.isBlank()) return 0.0
         if (a == b) return 1.0
         val ac = a.replace(" ", "")

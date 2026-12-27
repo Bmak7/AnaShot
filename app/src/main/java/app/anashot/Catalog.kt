@@ -11,15 +11,8 @@ import java.security.MessageDigest
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 
-internal fun ByteArray.sha256(): String =
-    MessageDigest.getInstance("SHA-256").digest(this).joinToString("") { "%02x".format(it) }
-
-internal data class Entry(
-    val id: String, val name: String, val version: Int, val api: Int, val minSdk: Int,
-    val className: String, val url: String, val digest: String, val revoked: Boolean
-) {
-    val compatible get() = api == PROVIDER_API && minSdk <= Build.VERSION.SDK_INT
-}
+internal val Entry.compatible: Boolean
+    get() = api == PROVIDER_API && minSdk <= Build.VERSION.SDK_INT
 
 internal data class Catalog(
     val revision: Long, val expires: Long, val entries: List<Entry>, val hash: String

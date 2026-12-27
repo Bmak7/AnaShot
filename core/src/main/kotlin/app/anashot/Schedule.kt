@@ -4,9 +4,9 @@ import app.anashot.api.Match
 import app.anashot.api.Status
 import java.util.Locale
 
-internal enum class FeedFilter { ALL, CHANNELS, LIVE, UPCOMING }
+enum class FeedFilter { ALL, CHANNELS, LIVE, UPCOMING }
 
-internal data class Fixture(
+data class Fixture(
     val match: Match,
     val homeMark: Int,
     val awayMark: Int,
@@ -45,7 +45,7 @@ internal data class Fixture(
     fun away(ar: Boolean) = if (ar) awayArabic else match.away.name
 }
 
-internal fun List<Fixture>.visible(filter: FeedFilter) = filter {
+fun List<Fixture>.visible(filter: FeedFilter) = filter {
     when (filter) {
         FeedFilter.CHANNELS -> false
         FeedFilter.ALL -> it.live || it.match.status == Status.SCHEDULED

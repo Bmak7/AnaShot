@@ -5,6 +5,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
@@ -14,6 +15,7 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import app.anashot.api.Format
 import app.anashot.api.Stream
+import okhttp3.ConnectionPool
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
@@ -45,6 +47,8 @@ private val streamSslSocketFactory by lazy {
 private val baseClient = OkHttpClient.Builder()
     .sslSocketFactory(streamSslSocketFactory, trustAllManagers[0] as X509TrustManager)
     .hostnameVerifier { _, _ -> true }
+    .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
+    .retryOnConnectionFailure(true)
     .followRedirects(true)
     .followSslRedirects(true)
     .connectTimeout(12, TimeUnit.SECONDS)
@@ -104,20 +108,26 @@ internal fun streamClient(stream: Stream): OkHttpClient {
 }
 
 @UnstableApi
-private object LiveLoadPolicy : DefaultLoadErrorHandlingPolicy(1) {
+private object LiveLoadPolicy : DefaultLoadErrorHandlingPolicy(2) {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val http = loadErrorInfo.exception as? HttpDataSource.InvalidResponseCodeException
-        // Return expired links to the provider immediately. Limit Media3's own retries
-        // so the outer recovery loop can move on to another source.
-        if (http?.responseCode in listOf(401, 403, 410) || loadErrorInfo.errorCount > 1) return C.TIME_UNSET
-        return super.getRetryDelayMsFor(loadErrorInfo)
+        // Return expired links to the provider immediately. Allow up to 2 short chunk retries
+        // so transient mobile packet drops on 15 MB 4K segments don't tear down the player.
+        if (http?.responseCode in listOf(401, 403, 410) || loadErrorInfo.errorCount > 2) return C.TIME_UNSET
+        return (loadErrorInfo.errorCount * 500L).coerceAtMost(1_500L)
     }
 }
 
 @UnstableApi
-internal fun networkSource(stream: Stream): MediaSource {
-    val factory = OkHttpDataSource.Factory(streamClient(stream))
-    val item = MediaItem.Builder().setUri(stream.url)
+internal fun networkSource(stream: Stream, transferListener: TransferListener? = null): MediaSource {
+    val factory = OkHttpDataSource.Factory(streamClient(stream)).apply {
+        if (transferListener != null) setTransferListener(transferListener)
+    }
+    val liveCfg = MediaItem.LiveConfiguration.Builder()
+        .setMinPlaybackSpeed(1.0f)
+        .setMaxPlaybackSpeed(1.0f)
+        .build()
+    val item = MediaItem.Builder().setUri(stream.url).setLiveConfiguration(liveCfg)
     return when (stream.format) {
         Format.HLS -> HlsMediaSource.Factory(factory)
             .setAllowChunklessPreparation(true)
@@ -132,7 +142,9 @@ internal fun networkSource(stream: Stream): MediaSource {
         Format.AUTO -> {
             val clean = stream.url.substringBefore('#').substringBefore('?').lowercase()
             val mime = when {
-                stream.url.contains(".m3u8", ignoreCase = true) || clean.endsWith(".css") -> MimeTypes.APPLICATION_M3U8
+                stream.url.contains(".m3u8", ignoreCase = true) ||
+                    clean.endsWith(".css") ||
+                    clean.endsWith(".json") -> MimeTypes.APPLICATION_M3U8
                 stream.url.contains(".mpd", ignoreCase = true) -> MimeTypes.APPLICATION_MPD
                 else -> null
             }

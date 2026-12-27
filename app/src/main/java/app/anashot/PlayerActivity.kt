@@ -1,5 +1,6 @@
 package app.anashot
 
+import android.app.ActivityManager
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.pm.PackageManager
@@ -44,6 +45,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Job
@@ -127,14 +129,34 @@ class PlayerActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         if (isFinishing) return
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val lowRam = am?.isLowRamDevice == true
+        // 4K sports HLS segments (e.g., beIN 4K) can be ~15-16 MB per 10s segment.
+        // The old 16 MB targetBufferBytes stopped prefetching after 1 segment, causing 10s stalls.
+        val allocator = DefaultAllocator(/* trimOnReset = */ true, C.DEFAULT_BUFFER_SEGMENT_SIZE)
         val buffers = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(6_000, 18_000, 1_000, 2_000)
-            .setTargetBufferBytes(16 * 1024 * 1024)
+            .setAllocator(allocator)
+            .apply {
+                if (lowRam) {
+                    setBufferDurationsMs(8_000, 22_000, 1_500, 3_000)
+                    setTargetBufferBytes(28 * 1024 * 1024)
+                    setBackBuffer(8_000, true)
+                    setPrioritizeTimeOverSizeThresholds(false)
+                } else {
+                    setBufferDurationsMs(12_000, 35_000, 2_000, 4_000)
+                    setTargetBufferBytes(64 * 1024 * 1024)
+                    setBackBuffer(15_000, true)
+                    setPrioritizeTimeOverSizeThresholds(true)
+                }
+            }
             .build()
-        val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+        val renderers = DefaultRenderersFactory(this)
+            .setEnableDecoderFallback(true)
+            .forceEnableMediaCodecAsynchronousQueueing()
         engine = ExoPlayer.Builder(this)
             .setRenderersFactory(renderers)
             .setLoadControl(buffers)
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             .build().apply {
                 setHandleAudioBecomingNoisy(true)
                 addListener(object : Player.Listener {
@@ -333,16 +355,21 @@ class PlayerActivity : ComponentActivity() {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(
                 factory = { ctx ->
-                    PlayerView(ctx).apply { useController = false; isFocusable = false }
+                    PlayerView(ctx).apply {
+                        useController = false
+                        isFocusable = false
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                    }
                 },
                 modifier = Modifier.fillMaxSize(),
                 update = { view ->
-                    view.player = player
-                    view.resizeMode = when (resize) {
+                    if (view.player !== player) view.player = player
+                    val targetMode = when (resize) {
                         1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                         2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
                         else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                     }
+                    if (view.resizeMode != targetMode) view.resizeMode = targetMode
                 }
             )
             if (pip) return@Box

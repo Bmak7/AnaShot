@@ -88,6 +88,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     implementation("androidx.media3:media3-ui:1.5.1")
+    implementation(project(":core"))
     implementation(project(":provider-api"))
     implementation("androidx.work:work-runtime:2.9.0")
 }

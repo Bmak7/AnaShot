@@ -4,9 +4,13 @@ import android.util.Log
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.*
+import java.util.concurrent.atomic.AtomicLong
 
 private fun PlaybackException.failure(): Failure {
     val http = generateSequence<Throwable>(this) { it.cause }
@@ -52,7 +56,20 @@ internal class LivePlayback(
     }
 
     private suspend fun playUntilError(choice: Selection): Failure = coroutineScope {
-        val media = networkSource(choice.stream)
+        val totalBytes = AtomicLong(0L)
+        val lastTransferMs = AtomicLong(0L)
+        val transferListener = object : TransferListener {
+            override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+            override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+            override fun onBytesTransferred(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+                if (bytesTransferred > 0) {
+                    totalBytes.addAndGet(bytesTransferred.toLong())
+                    lastTransferMs.set(System.currentTimeMillis())
+                }
+            }
+            override fun onTransferEnd(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
+        }
+        val media = networkSource(choice.stream, transferListener)
         val result = CompletableDeferred<Failure>()
         var renderedReady = false
         var stall: Job? = null
@@ -82,8 +99,20 @@ internal class LivePlayback(
                 when (playbackState) {
                     Player.STATE_READY -> renderedReady = true
                     Player.STATE_BUFFERING -> stall = launch {
-                        delay(if (renderedReady) REBUFFER_STALL_MS else INITIAL_STALL_MS)
-                        result.complete(Failure.TEMPORARY)
+                        if (renderedReady) {
+                            delay(REBUFFER_STALL_MS)
+                            result.complete(Failure.TEMPORARY)
+                        } else {
+                            // Fail fast (8s) when the server sends 0 bytes, but allow up to 18s
+                            // when bytes are actively flowing (e.g., 15+ MB 4K initial segment).
+                            delay(INITIAL_DEAD_STALL_MS)
+                            if (totalBytes.get() <= 0L) {
+                                result.complete(Failure.TEMPORARY)
+                            } else {
+                                delay(INITIAL_ACTIVE_STALL_MS - INITIAL_DEAD_STALL_MS)
+                                result.complete(Failure.TEMPORARY)
+                            }
+                        }
                     }
                     Player.STATE_ENDED -> result.complete(Failure.UNPLAYABLE)
                 }
@@ -102,7 +131,8 @@ internal class LivePlayback(
     }
 
     companion object {
-        private const val INITIAL_STALL_MS = 8_000L
+        private const val INITIAL_DEAD_STALL_MS = 8_000L
+        private const val INITIAL_ACTIVE_STALL_MS = 18_000L
         private const val REBUFFER_STALL_MS = 15_000L
     }
 }

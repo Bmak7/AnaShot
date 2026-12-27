@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
  * Fetches today's global scoreboard (all leagues in 1 call) and per-match summaries
  * (goals, assists, own goals, cards, and boxscore stats).
  */
-internal object EspnClient {
+object EspnClient {
     private const val SCOREBOARD_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard"
     private const val SUMMARY_URL = "https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event="
     private const val SCOREBOARD_TTL_MS = 90_000L

@@ -8,7 +8,6 @@ import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-internal data class Installed(val entry: Entry, val provider: MatchProvider)
 internal data class Report(
     val message: String,
     val installed: List<Installed>,

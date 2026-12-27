@@ -9,3 +9,6 @@ local.properties
 *.pem
 *.iml
 __pycache__/
+desktop/resources/windows-x64/
+desktop/resources/providers/
+desktop/resources/common/providers/

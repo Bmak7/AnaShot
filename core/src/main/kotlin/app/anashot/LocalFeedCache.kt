@@ -13,7 +13,7 @@ import java.io.File
  * Enables instant cold startup (<100ms) while live network refreshes run in the background,
  * and automatically discards stale cached data whenever a provider's OTA version bumps.
  */
-internal class LocalFeedCache(cacheRoot: File) {
+class LocalFeedCache(cacheRoot: File) {
     private val dir = File(cacheRoot, "feed-cache")
 
     private fun safeId(providerId: String): String =
@@ -179,7 +179,7 @@ internal class LocalFeedCache(cacheRoot: File) {
     }
 
     companion object {
-        internal const val MATCHES_MAX_AGE_MS = 3L * 60 * 60 * 1000L
-        internal const val CHANNELS_MAX_AGE_MS = 24L * 60 * 60 * 1000L
+        const val MATCHES_MAX_AGE_MS = 3L * 60 * 60 * 1000L
+        const val CHANNELS_MAX_AGE_MS = 24L * 60 * 60 * 1000L
     }
 }

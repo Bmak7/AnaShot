@@ -7,13 +7,13 @@ import app.anashot.api.Team
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 
-internal sealed interface ChannelFilter {
+sealed interface ChannelFilter {
     data object BeinSports : ChannelFilter
     data class Provider(val id: String) : ChannelFilter
     data object Algeria : ChannelFilter
 }
 
-internal fun extractQualityLabel(text: String?): String? {
+fun extractQualityLabel(text: String?): String? {
     val lower = text.orEmpty().lowercase()
     return when {
         "4k" in lower || "uhd" in lower -> "4K"
@@ -27,7 +27,7 @@ internal fun extractQualityLabel(text: String?): String? {
     }
 }
 
-internal fun cleanStreamQuality(raw: String?): String? {
+fun cleanStreamQuality(raw: String?): String? {
     val cleaned = raw?.trim().orEmpty()
     if (cleaned.isEmpty()) return null
     extractQualityLabel(cleaned)?.let { return it }
@@ -39,7 +39,7 @@ internal fun cleanStreamQuality(raw: String?): String? {
     }
 }
 
-internal fun streamQualityRank(text: String?): Int = when (extractQualityLabel(text)) {
+fun streamQualityRank(text: String?): Int = when (extractQualityLabel(text)) {
     "4K" -> 6
     "1080p" -> 5
     "720p" -> 4
@@ -61,7 +61,7 @@ private fun qualityGroupRank(group: String?, name: String): Int {
     return if (q > 0) q else 3
 }
 
-internal data class Station(
+data class Station(
     val source: Installed,
     val channel: Channel,
     val normalizedKey: String
@@ -81,7 +81,7 @@ internal data class Station(
     )
 }
 
-internal data class AggregatedChannel(
+data class AggregatedChannel(
     val key: String,
     val matchKey: String,
     val name: String,
@@ -130,12 +130,12 @@ internal data class AggregatedChannel(
     }
 }
 
-internal data class ProviderChannelRail(
+data class ProviderChannelRail(
     val provider: Installed,
     val channels: List<AggregatedChannel>
 )
 
-internal data class OnAirChannel(
+data class OnAirChannel(
     val key: String,
     val matchKey: String,
     val channelName: String,
@@ -202,7 +202,7 @@ private fun normalizeArabicChars(input: String): String = convertArabicDigits(in
  * Preserves channel numbers and meaningful variants (max/plus/premium/xtra/english/french) so
  * `beIN 1` != `beIN 10` and `beIN 1` != `beIN English 1`.
  */
-internal fun matchChannelKey(name: String?): String {
+fun matchChannelKey(name: String?): String {
     if (name.isNullOrBlank()) return ""
     var s = normalizeArabicChars(
         name.replace(CHANNEL_QUALITY_SUFFIX, " ")
@@ -295,7 +295,7 @@ private fun decodeStrictArabicUtf8(bytes: ByteArray): String? {
     return decoded.takeIf { s -> s.any { it in '\u0600'..'\u06FF' } }
 }
 
-internal fun repairArabicMojibake(raw: String): String {
+fun repairArabicMojibake(raw: String): String {
     if (raw.isBlank() || raw.none { it == 'Ø' || it == 'Ù' || it == 'ø' || it == 'ù' }) return raw
     val bytes = ByteArray(raw.length)
     for (i in raw.indices) {
@@ -326,12 +326,22 @@ internal fun repairArabicMojibake(raw: String): String {
     return decodeStrictArabicUtf8(fixed) ?: raw
 }
 
-internal fun isSportsChannel(group: String?, name: String?): Boolean {
+private val TOD_WORD_REGEX = Regex("\\btod\\b", RegexOption.IGNORE_CASE)
+
+fun isTodChannel(group: String?, name: String?): Boolean {
+    val grp = normalizeArabicChars(repairArabicMojibake(group.orEmpty()).replace('_', ' '))
+    val nm = normalizeArabicChars(name.orEmpty())
+    val combined = "$grp $nm"
+    return TOD_WORD_REGEX.containsMatchIn(combined) || "تود" in combined
+}
+
+fun isSportsChannel(group: String?, name: String?): Boolean {
     val grp = repairArabicMojibake(group.orEmpty()).replace('_', ' ').lowercase()
     val nm = name.orEmpty().lowercase()
     val combined = "$grp $nm"
     val normCombined = normalizeArabicChars(combined)
     if (NON_SPORTS_KEYWORDS.any { it in nm }) return false
+    if (isTodChannel(grp, nm)) return true
     val groupNonSports = grp.isNotBlank() && NON_SPORTS_KEYWORDS.any { it in grp }
     val channelIsStrongSports = listOf(
         "bein sport", "beinsport", "bein 4k", "bein uhd", "بي ان سبورت", "بي إن سبورت", "بين سبورت",
@@ -352,7 +362,7 @@ private val ALGERIA_CHANNEL_KEYWORDS = listOf(
     "beur tv", "el fadjr", "alfadjr", "berbere", "almagharibia"
 )
 
-internal fun isAlgeriaChannel(group: String?, name: String?): Boolean {
+fun isAlgeriaChannel(group: String?, name: String?): Boolean {
     val grp = normalizeArabicChars(repairArabicMojibake(group.orEmpty()).replace('_', ' '))
     if (ALGERIA_GROUP_KEYWORDS.any { it in grp }) return true
     val nm = normalizeArabicChars(name.orEmpty())
@@ -363,17 +373,20 @@ internal fun isAlgeriaChannel(group: String?, name: String?): Boolean {
  * Bilingual beIN SPORTS check examining both `group` and `name` while strictly rejecting
  * kids/movies/entertainment channels (e.g., `Baraem`, `Boomerang`, `beIN Movies`, `Jeem`).
  */
-internal fun isBeinSportsChannel(group: String?, name: String?): Boolean {
+fun isBeinSportsChannel(group: String?, name: String?): Boolean {
     if (!isSportsChannel(group, name)) return false
     val combined = normalizeArabicChars("${group.orEmpty()} ${name.orEmpty()}")
     return "bein" in combined || "بي ان" in combined || "بين سبورت" in combined
 }
 
-internal fun normalizeChannelGroup(group: String?, name: String?): String {
+fun normalizeChannelGroup(group: String?, name: String?): String {
     val raw = repairArabicMojibake(group?.trim().orEmpty()).replace('_', ' ').replace(Regex("\\s+"), " ").trim()
     val combined = normalizeArabicChars("$raw ${name.orEmpty()}")
     if (isBeinSportsChannel(raw, name)) {
         return "beIN SPORTS"
+    }
+    if (isTodChannel(raw, name)) {
+        return "TOD"
     }
     return when {
         "ssc" in combined || "السعوديه الرياضيه" in combined || "اس اس سي" in combined -> "SSC Sports"
@@ -388,23 +401,24 @@ internal fun normalizeChannelGroup(group: String?, name: String?): String {
     }
 }
 
-internal fun groupPriority(group: String): Int {
+fun groupPriority(group: String): Int {
     val g = group.lowercase()
     return when {
         g == "bein sports" -> 0
         "bein" in g -> 1
-        "ssc" in g -> 2
-        "on sport" in g || "ontime" in g -> 3
-        "alkass" in g -> 4
-        "ad sport" in g -> 5
-        "dubai sport" in g -> 6
-        "arryadia" in g -> 7
-        "sport" in g || "رياض" in g || "dazn" in g || "espn" in g || "sky" in g -> 8
-        else -> 9
+        g == "tod" || TOD_WORD_REGEX.containsMatchIn(g) -> 2
+        "ssc" in g -> 3
+        "on sport" in g || "ontime" in g -> 4
+        "alkass" in g -> 5
+        "ad sport" in g -> 6
+        "dubai sport" in g -> 7
+        "arryadia" in g -> 8
+        "sport" in g || "رياض" in g || "dazn" in g || "espn" in g || "sky" in g -> 9
+        else -> 10
     }
 }
 
-internal data class ChannelSortKey(
+data class ChannelSortKey(
     val tier: Int,
     val number: Int,
     val name: String
@@ -422,7 +436,7 @@ internal data class ChannelSortKey(
  * Natural numeric ordering so primary numbered channels (`beIN SPORTS 1, 2, 3… 10`)
  * always appear ahead of language/extra variants (`beIN English 1`, `MAX 1`, `XTRA 1`, `News`).
  */
-internal fun channelSortKey(name: String): ChannelSortKey {
+fun channelSortKey(name: String): ChannelSortKey {
     val rawNorm = normalizeArabicChars(name)
     val norm = normalizeArabicChars(name.replace(CHANNEL_QUALITY_SUFFIX, " "))
     val isDedicated4k = (norm.filter(Char::isLetterOrDigit) in setOf("bein", "beinsport", "beinsports")) &&
@@ -468,7 +482,7 @@ private fun orderAndMergeStations(
     return preferred + others
 }
 
-internal fun aggregateChannels(
+fun aggregateChannels(
     visibleStations: List<Station>,
     allStations: List<Station> = visibleStations,
     liveChannelKeys: Set<String> = emptySet(),
@@ -507,7 +521,7 @@ internal fun aggregateChannels(
  * Each card keeps ALL other active providers matching that channel attached inside `stations`
  * so tapping a card starts on that provider's best quality while keeping 1-tap switching inside the player.
  */
-internal fun buildBeinProviderRails(
+fun buildBeinProviderRails(
     sources: List<Installed>,
     allStations: List<Station>,
     liveChannelKeys: Set<String> = emptySet(),
@@ -547,7 +561,7 @@ internal fun buildBeinProviderRails(
 /**
  * Builds one clean Algeria rail per active provider that carries Algerian channels.
  */
-internal fun buildAlgeriaProviderRails(
+fun buildAlgeriaProviderRails(
     sources: List<Installed>,
     allStations: List<Station>,
     liveChannelKeys: Set<String> = emptySet(),
@@ -598,7 +612,7 @@ private fun fixtureTargetKeys(channelName: String?): Set<String> {
  *    gets the exact same in-player quality switcher as Channels.
  * 2) Cross-provider matching channels (with their own quality tiers), sorted highest-quality-first.
  */
-internal fun enrichFixtureWithChannels(game: Fixture, stations: List<Station>): Fixture {
+fun enrichFixtureWithChannels(game: Fixture, stations: List<Station>): Fixture {
     val targets = fixtureTargetKeys(game.broadcastChannel)
     if (targets.isEmpty()) return game
 
@@ -659,7 +673,7 @@ internal fun enrichFixtureWithChannels(game: Fixture, stations: List<Station>): 
     )
 }
 
-internal fun liveChannelKeySet(fixtures: List<Fixture>): Set<String> =
+fun liveChannelKeySet(fixtures: List<Fixture>): Set<String> =
     fixtures.asSequence()
         .filter { it.live }
         .flatMap { fixtureTargetKeys(it.broadcastChannel).asSequence() }
@@ -669,7 +683,7 @@ internal fun liveChannelKeySet(fixtures: List<Fixture>): Set<String> =
  * Pairs live schedule fixtures with matching sports channels for the "On Air Right Now" rail.
  * Deduplicates by canonical channel key so each live channel appears once.
  */
-internal fun buildOnAirItems(
+fun buildOnAirItems(
     liveFixtures: List<Fixture>,
     allStations: List<Station>,
     filter: ChannelFilter,
