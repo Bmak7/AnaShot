@@ -167,6 +167,8 @@ def package(sign_key: Path | None = None):
     with tempfile.TemporaryDirectory(dir=OUT.parent) as tmp:
         stage = Path(tmp)
         shutil.copyfile(APK, stage / APK.name)
+        # Downloader codes point at releases/latest/download/AnaShot.apk across versions.
+        shutil.copyfile(APK, stage / "AnaShot.apk")
         shutil.copyfile(ROOT / "provider-api/build/libs/provider-api.jar", stage / "AnaShot-provider-api-v2.jar")
         shutil.copyfile(ROOT / "release/NOTES.md", stage / "NOTES.md")
         if sign_key is not None:

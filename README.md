@@ -2,7 +2,9 @@
 
 Live football matches and TV channels for Android phones, Android TV and Google TV. Arabic and English with full RTL support are built in.
 
-**[Download the latest Android release](https://github.com/Bmak7/AnaShot-Releases/releases/latest)** · [Release notes](release/NOTES.md) · [Provider extensions](https://github.com/Bmak7/AnaShot-Providers)
+**[Download AnaShot.apk](https://github.com/Bmak7/AnaShot-Releases/releases/latest/download/AnaShot.apk)** · [Latest release](https://github.com/Bmak7/AnaShot-Releases/releases/latest) · [Release notes](release/NOTES.md) · [Provider extensions](https://github.com/Bmak7/AnaShot-Providers)
+
+**Android TV and Google TV** — Open Downloader, enter [**1436660**](https://aftv.news/1436660) and select **Go**. The same code downloads the latest Android release.
 
 Install the pilot APK on Android 7.0 or newer. It uses the same development signing certificate as earlier pilots and supports an in-place upgrade.
 
