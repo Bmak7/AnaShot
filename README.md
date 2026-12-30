@@ -18,7 +18,7 @@ Install the pilot APK on Android 7.0 or newer. It uses the same development sign
 
 **App updates** come from [AnaShot-Releases](https://github.com/Bmak7/AnaShot-Releases). AnaShot checks on startup and when returning after six hours. Review the new version, size and changes in the update dialog, then choose **Update** or **Later**. You can also use **Settings → App updates**. AnaShot verifies the signed manifest, file size, SHA-256, package ID, version and signing certificate. Android handles approval and installation. An unavailable update service does not block viewing.
 
-**Provider updates** use the independent [signed catalog](https://github.com/Bmak7/AnaShot-Providers/releases/latest). Android 0.7.0 bundles catalog 14 (`PROVIDER_API = 2`). WorkManager checks for provider updates every six hours while connected.
+**Provider updates** use the independent [signed catalog](https://github.com/Bmak7/AnaShot-Providers/releases/latest). Android 0.7.1 bundles catalog 14 (`PROVIDER_API = 2`). WorkManager checks for provider updates every six hours while connected.
 
 Each extension runs as trusted code in the app process. The host verifies the catalog signature and expiry, checks the version and SHA-256 of each JAR, loads it from read-only app storage and tests it before activation. A failed update leaves the previous working version available. Revocations take effect when received. Playback pins the selected provider while the catalog changes. New providers using supported [API capabilities](provider-api/src/main/kotlin/app/anashot/api) can ship without a new APK.
 

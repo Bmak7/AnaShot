@@ -13,16 +13,16 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 TOOLS = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0"
-VERSION_CODE = 20
-VERSION_NAME = "0.7.0"
+VERSION_CODE = 21
+VERSION_NAME = "0.7.1"
 TAG = f"{VERSION_NAME}-pilot"
 RELEASE_TAG = f"v{TAG}"
 NAME = "AnaShot-" + TAG
 APK = BUILD / (NAME + ".apk")
 OUT = BUILD / "releases" / TAG
 CERT = "e049f05a3e8edb0769fa4b4ff4043b0b64197dd850f75d9e81259cbad3fcbbba"
-NOTES_EN = "Review and install updates inside AnaShot. Enjoy layouts for phones, tablets and TV, plus KoraPlus scores and links to its web player."
-NOTES_AR = "راجع التحديثات وثبّتها من داخل التطبيق. واجهة متكيّفة مع الهاتف والجهاز اللوحي والتلفزيون، ونتائج KoraPlus وروابط البث في المتصفح."
+NOTES_EN = "Settings and app updates stay visible on narrow screens, even during live matches. Includes in-app updates and KoraPlus scores."
+NOTES_AR = "تبقى الإعدادات وتحديثات التطبيق ظاهرة على الشاشات الصغيرة أثناء المباريات المباشرة. يشمل التحديث نتائج KoraPlus."
 
 
 def tool_path(name: str) -> Path:

@@ -947,25 +947,34 @@ private fun CompactTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Brand()
-        if (liveCount > 0) {
-            Surface(
-                shape = Pill,
-                color = Coral.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, Coral.copy(alpha = 0.36f)),
-                modifier = Modifier.action(Pill, Color.Transparent, click = onJumpLive)
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+        // Measure the three controls first, so live counts and larger fonts cannot hide Settings.
+        Row(
+            Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val textBudget = if (liveCount > 0) 174 else 94
+            val compactBrand = LocalWindowMetrics.current.widthDp < 232 + textBudget * fontScale
+            Brand(compact = compactBrand)
+            if (liveCount > 0) {
+                Surface(
+                    shape = Pill,
+                    color = Coral.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, Coral.copy(alpha = 0.36f)),
+                    modifier = Modifier.action(Pill, Color.Transparent, click = onJumpLive)
                 ) {
-                    PulsingDot(Coral, 6.dp)
-                    Label(tr("$liveCount LIVE", "$liveCount مباشر"), 10, Coral, FontWeight.Black)
+                    Row(
+                        Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        PulsingDot(Coral, 6.dp)
+                        Label(tr("$liveCount LIVE", "$liveCount مباشر"), 10, Coral, FontWeight.Black)
+                    }
                 }
             }
         }
-        Spacer(Modifier.weight(1f))
         IconOrb(
             icon = if (searchOpen) Icons.Default.Close else Icons.Default.Search,
             description = tr("Search", "بحث"),
