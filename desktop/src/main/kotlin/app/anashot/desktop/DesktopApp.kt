@@ -752,6 +752,22 @@ private fun DesktopMatchesView(
 }
 
 @Composable
+private fun WebWatchButtons(fx: Fixture, arabic: Boolean) {
+    val handler = androidx.compose.ui.platform.LocalUriHandler.current
+    for (link in fx.webBroadcasts) {
+        var failed by remember(link) { mutableStateOf(false) }
+        TextButton(onClick = { failed = runCatching { handler.openUri(link.url) }.isFailure }) {
+            val label = when {
+                failed -> if (arabic) "تعذر فتح المتصفح" else "Could not open browser"
+                arabic -> "شاهد على ${link.providerName} ↗"
+                else -> "Watch on ${link.providerName} ↗"
+            }
+            DesktopLabel(label, 12, Lime, FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
 private fun HeroMatchCard(
     fx: Fixture,
     espn: EspnScoreboardEvent?,
@@ -820,6 +836,7 @@ private fun HeroMatchCard(
                         DesktopLabel(if (arabic) "إحصائيات" else "Stats", 13, White, FontWeight.Bold)
                     }
                 }
+                WebWatchButtons(fx, arabic)
                 if (fx.broadcasts.isNotEmpty()) {
                     Surface(
                         shape = Pill,
@@ -869,6 +886,7 @@ private fun MatchCardDesktop(
                     DesktopLabel(ko, 11, Muted, FontWeight.SemiBold)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    WebWatchButtons(fx, arabic)
                     fx.broadcastChannel?.let { DesktopBadgePill(it) }
                     Box(
                         Modifier

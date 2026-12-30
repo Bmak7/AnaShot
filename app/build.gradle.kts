@@ -20,8 +20,8 @@ android {
         applicationId = "app.anashot"
         minSdk = 24
         targetSdk = 35
-        versionCode = overrideVersionCode ?: 16
-        versionName = overrideVersionName ?: "0.6.10"
+        versionCode = overrideVersionCode ?: 20
+        versionName = overrideVersionName ?: "0.7.0"
         buildConfigField("String", "CATALOG", "\"https://github.com/Bmak7/AnaShot-Providers/releases/latest/download/providers.json\"")
         buildConfigField("String", "PUBLIC_KEY", publicKeyLiteral(productionKey))
         buildConfigField("boolean", "LAB", "false")
@@ -42,8 +42,8 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             applicationIdSuffix = ".pilot"
             buildConfigField("String", "APP_UPDATE_CHANNEL", "\"pilot\"")
-            buildConfigField("String", "APP_UPDATE_URL", "\"${overrideUpdateUrl ?: "https://github.com/Bmak7/AnaShot/releases/download/pilot-channel/app-update.json"}\"")
-            buildConfigField("String", "APP_UPDATE_MIRROR_URL", "\"${if (overrideUpdateUrl != null) "" else "https://raw.githubusercontent.com/Bmak7/AnaShot/main/release/pilot-update.json"}\"")
+            buildConfigField("String", "APP_UPDATE_URL", "\"${overrideUpdateUrl ?: "https://github.com/Bmak7/AnaShot-Releases/releases/latest/download/app-update.json"}\"")
+            buildConfigField("String", "APP_UPDATE_MIRROR_URL", "\"${if (overrideUpdateUrl != null) "" else "https://raw.githubusercontent.com/Bmak7/AnaShot-Releases/main/app-update.json"}\"")
         }
         create("lab") {
             initWith(getByName("release"))

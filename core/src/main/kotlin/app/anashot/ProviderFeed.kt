@@ -2,6 +2,7 @@ package app.anashot
 
 import app.anashot.api.*
 import java.text.Normalizer
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.Calendar
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
@@ -189,6 +190,17 @@ fun aggregate(results: List<Listing>, window: WindowUtc, now: Long): List<Fixtur
         val broadcasts = options
             .filter { it.match.hasStream && it.source.provider !is ScoresOnly }
             .map { Broadcast(it.source, it.match.eventRef) }
+        // v2 score feeds may advertise a public watch page. Never queue HTML for native playback.
+        val webBroadcasts = options.mapNotNull { event ->
+            val match = event.match
+            if (event.source.provider !is ScoresOnly || !match.hasStream ||
+                match.status !in listOf(Status.LIVE, Status.BREAK) ||
+                !match.eventRef.startsWith("web:https://")) return@mapNotNull null
+            val url = match.eventRef.removePrefix("web:").toHttpUrlOrNull() ?: return@mapNotNull null
+            if (!url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+                url.port != 443 || url.query != null || url.fragment != null) return@mapNotNull null
+            WebBroadcast(event.source.entry.name, url.toString())
+        }
         val providers = group.map { it.source.entry.id }.toSet()
         Fixture(
             match = m,
@@ -198,7 +210,8 @@ fun aggregate(results: List<Listing>, window: WindowUtc, now: Long): List<Fixtur
             awayArabic = m.away.name,
             leagueArabic = m.competition.orEmpty(),
             broadcasts = broadcasts,
-            providerIds = providers
+            providerIds = providers,
+            webBroadcasts = webBroadcasts
         )
     }
 }

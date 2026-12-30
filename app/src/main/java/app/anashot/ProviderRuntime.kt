@@ -34,6 +34,7 @@ internal class ProviderRuntime private constructor(private val context: Context)
     private val stateDirectory = File(context.noBackupFilesDir, "provider-state").apply { mkdirs() }
     private val loaded = linkedMapOf<String, Installed>()
     private var restored = false
+    private var bundledRevision = 0L
     private fun file(entry: Entry) = File(directory, "${entry.digest}.jar")
     private fun saved(slot: String, id: String): Entry? {
         val envelope = store.getString("$slot:$id", null) ?: return null
@@ -76,8 +77,8 @@ internal class ProviderRuntime private constructor(private val context: Context)
         restored = true
         if (!BuildConfig.LAB) {
             val bundled = context.assets.open("catalog/providers.json").bufferedReader().use { it.readText() }
-            val bundledRev = runCatching { Catalog.verify(bundled).revision }.getOrDefault(0L)
-            if ((loaded.isEmpty() && store.getLong("revision", 0) == 0L) || bundledRev > store.getLong("revision", 0)) {
+            bundledRevision = runCatching { Catalog.verify(bundled).revision }.getOrDefault(0L)
+            if ((loaded.isEmpty() && store.getLong("revision", 0) == 0L) || bundledRevision > store.getLong("revision", 0)) {
                 install(bundled, bundled = true)
             }
         }
@@ -104,6 +105,11 @@ internal class ProviderRuntime private constructor(private val context: Context)
             Catalog.verify(envelope).also {
                 require(it.expires > System.currentTimeMillis())
                 val last = store.getLong("revision", 0)
+                // A local APK may ship ahead of the public release. Reject the older
+                // catalog without reporting a network error or changing installed state.
+                if (!bundled && it.revision < last && last == bundledRevision && loaded.isNotEmpty()) {
+                    return report("Newer bundled catalog")
+                }
                 require(it.revision > last ||
                     (it.revision == last && it.hash == store.getString("hash", null)))
             }

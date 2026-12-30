@@ -21,6 +21,25 @@ class ProviderFeedTest {
         Listing(provider("a"), listOf(a)), Listing(provider("b"), others.toList())
     ), window, 2_000_000)
 
+    @Test fun webBroadcastsRequireLiveOptInAndStayOutOfNativePlayback() {
+        val base = provider("koraplus")
+        val web = base.copy(provider = object : ScoresOnly, MatchProvider by base.provider {})
+        val url = "https://www.kora.plus/tv/watch/42"
+        val match = game.copy(eventRef = "web:$url")
+        fun fixture(m: Match) = aggregate(listOf(
+            Listing(web, listOf(m)), Listing(provider("native"), listOf(game))
+        ), window, 2_000_000).single()
+        val f = fixture(match)
+        assertEquals(listOf(WebBroadcast("koraplus", url)), f.webBroadcasts)
+        assertEquals(listOf("native"), f.broadcasts.map { it.source.entry.id })
+        assertEquals(f.key, fixture(match.copy(hasStream = false)).key)
+        assertTrue(fixture(match.copy(hasStream = false)).webBroadcasts.isEmpty())
+        assertTrue(fixture(match.copy(status = Status.SCHEDULED)).webBroadcasts.isEmpty())
+        for (bad in listOf("http://example.org", "https://user@example.org", "https://example.org/?token=a", "file:///foo")) {
+            assertTrue(fixture(match.copy(eventRef = "web:$bad")).webBroadcasts.isEmpty())
+        }
+    }
+
     @Test fun scoreIsMutableAndRefsSurvive() {
         val other = game.copy(eventRef = "y", home = Team("City FC", goals = 0), away = Team("United", goals = 0),
             kickoffUtc = 1_300_000)

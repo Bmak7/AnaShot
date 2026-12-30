@@ -6,6 +6,8 @@ import java.util.Locale
 
 enum class FeedFilter { ALL, CHANNELS, LIVE, UPCOMING }
 
+data class WebBroadcast(val providerName: String, val url: String)
+
 data class Fixture(
     val match: Match,
     val homeMark: Int,
@@ -17,7 +19,8 @@ data class Fixture(
     val channel: String? = null,
     val group: String? = null,
     val logoUrl: String? = null,
-    val providerIds: Set<String> = broadcasts.map { it.source.entry.id }.toSet()
+    val providerIds: Set<String> = broadcasts.map { it.source.entry.id }.toSet(),
+    val webBroadcasts: List<WebBroadcast> = emptyList()
 ) {
     val live get() = match.status == Status.LIVE || match.status == Status.BREAK
     val key get() = match.eventRef

@@ -45,7 +45,7 @@ internal fun tr(en: String, ar: String) = if (LocalArabic.current) ar else en
 @OptIn(ExperimentalFoundationApi::class)
 private object VisibleControls : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
-        val gutter = 9f.coerceAtMost((containerSize - size).coerceAtLeast(0f) / 2)
+        val gutter = 12f.coerceAtMost((containerSize - size).coerceAtLeast(0f) / 2)
         return when {
             offset < gutter -> offset - gutter
             offset + size > containerSize - gutter -> offset + size - containerSize + gutter
@@ -57,8 +57,10 @@ private object VisibleControls : BringIntoViewSpec {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ShotTheme(tv: Boolean, arabic: Boolean, content: @Composable () -> Unit) {
+    val metrics = rememberWindowMetrics(tv)
     CompositionLocalProvider(
         LocalTv provides tv,
+        LocalWindowMetrics provides metrics,
         LocalBringIntoViewSpec provides if (tv) VisibleControls else LocalBringIntoViewSpec.current,
         LocalArabic provides arabic,
         LocalLayoutDirection provides if (arabic) LayoutDirection.Rtl else LayoutDirection.Ltr,
@@ -95,7 +97,8 @@ class MainActivity : ComponentActivity() {
                         update(force = true)
                         updater.checkForUpdate(force = true)
                     },
-                    onStartAppUpdate = { release -> updater.startUpdate(this@MainActivity, release) },
+                    onCheckAppUpdate = { updater.checkForUpdate(force = true) },
+                    onStartAppUpdate = updater::startUpdate,
                     onCancelAppUpdate = { updater.cancelDownload() },
                     onOpenInstallPermission = { updater.openInstallPermissionSettings(this@MainActivity) }
                 ) {

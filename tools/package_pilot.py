@@ -1,4 +1,4 @@
-"""Assemble a local, verified 0.6.9 pilot distribution without publishing it."""
+"""Assemble a local, verified Android pilot distribution without publishing it."""
 import argparse
 import base64
 import json
@@ -13,16 +13,16 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 TOOLS = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0"
-VERSION_CODE = 16
-VERSION_NAME = "0.6.10"
+VERSION_CODE = 20
+VERSION_NAME = "0.7.0"
 TAG = f"{VERSION_NAME}-pilot"
 RELEASE_TAG = f"v{TAG}"
 NAME = "AnaShot-" + TAG
 APK = BUILD / (NAME + ".apk")
 OUT = BUILD / "releases" / TAG
 CERT = "e049f05a3e8edb0769fa4b4ff4043b0b64197dd850f75d9e81259cbad3fcbbba"
-NOTES_EN = "4K live streaming smoothness fix (exact 1.00x live speed lock, 64 MB adaptive buffer, 18s transfer-aware stall watchdog), TOD 1-6 channels ranked right after beIN SPORTS, tab-scoped channel search, and bundled catalog-13."
-NOTES_AR = "تحسين بث 4K المباشر ومنع التقطيع (قفل سرعة البث عند 1.00x وذاكرة تخزين مؤقت 64 ميجابايت)، إضافة قنوات TOD بعد beIN SPORTS مباشرة، تحسين البحث داخل كل تبويب، وتضمين كتالوج المزودين 13."
+NOTES_EN = "Review and install updates inside AnaShot. Enjoy layouts for phones, tablets and TV, plus KoraPlus scores and links to its web player."
+NOTES_AR = "راجع التحديثات وثبّتها من داخل التطبيق. واجهة متكيّفة مع الهاتف والجهاز اللوحي والتلفزيون، ونتائج KoraPlus وروابط البث في المتصفح."
 
 
 def tool_path(name: str) -> Path:
@@ -69,6 +69,10 @@ def verify():
         sig.write_bytes(base64.b64decode(signed["signature"]))
         subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(key), "-keyform", "DER",
                         "-signature", str(sig)], input=payload, check=True)
+        dex = b"".join(archive.read(n) for n in archive.namelist() if n.endswith(".dex"))
+        require(b"https://github.com/Bmak7/AnaShot-Releases/releases/latest/download/app-update.json" in dex
+                and b"https://raw.githubusercontent.com/Bmak7/AnaShot-Releases/main/app-update.json" in dex,
+                "Not a production pilot update channel")
         for item in json.loads(payload)["providers"]:
             jar = archive.read(f"assets/catalog/{item['id']}.jar")
             require(hashlib.sha256(jar).hexdigest() == item["sha256"], "Wrong bundled provider")
@@ -77,7 +81,7 @@ def verify():
     require(CERT in (ROOT / "release/NOTES.md").read_text(), "Incorrect signing identity in release notes")
 
 
-def sign_update_manifest(sign_key: Path, apk_file: Path, notes_en: str, notes_ar: str) -> str:
+def sign_update_manifest(sign_key: Path, apk_file: Path, notes_en: str, notes_ar: str, *, legacy: bool = False) -> str:
     payload_obj = {
         "schema": 1,
         "channel": "pilot",
@@ -85,7 +89,11 @@ def sign_update_manifest(sign_key: Path, apk_file: Path, notes_en: str, notes_ar
         "versionName": VERSION_NAME,
         "tag": RELEASE_TAG,
         "minSdk": 24,
-        "apkUrl": f"https://github.com/Bmak7/AnaShot/releases/download/{RELEASE_TAG}/{apk_file.name}",
+        "apkUrl": (
+            f"https://github.com/Bmak7/AnaShot/releases/download/pilot-channel/{apk_file.name}"
+            if legacy else
+            f"https://github.com/Bmak7/AnaShot-Releases/releases/download/{RELEASE_TAG}/{apk_file.name}"
+        ),
         "sha256": digest(apk_file),
         "sizeBytes": apk_file.stat().st_size,
         "notesEn": notes_en,
@@ -117,7 +125,7 @@ def sign_update_manifest(sign_key: Path, apk_file: Path, notes_en: str, notes_ar
 def sources(target):
     roots = {".gitignore", "DESIGN.png", "PLAN.md", "README.md", "build.gradle.kts",
              "settings.gradle.kts", "gradle.properties", "gradlew", "gradlew.bat"}
-    modules = {"app", "provider-api", "fixtures"}
+    modules = {"app", "core", "desktop", "provider-api", "fixtures"}
     included = []
     for entry in run("git", "ls-files", "-co", "--exclude-standard", "-z").split("\0"):
         if not entry:
@@ -164,7 +172,9 @@ def package(sign_key: Path | None = None):
         if sign_key is not None:
             manifest_text = sign_update_manifest(sign_key, APK, NOTES_EN, NOTES_AR)
             (stage / "app-update.json").write_text(manifest_text, encoding="utf-8")
-            (ROOT / "release/pilot-update.json").write_text(manifest_text, encoding="utf-8")
+            # Pre-0.7 clients only allow APK URLs in the original repository.
+            legacy = sign_update_manifest(sign_key, APK, NOTES_EN, NOTES_AR, legacy=True)
+            (ROOT / "release/pilot-update.json").write_text(legacy, encoding="utf-8")
         sources(stage / (NAME + "-source.zip"))
         with zipfile.ZipFile(stage / "AnaShot-notices.zip", "w") as archive:
             for file in sorted((ROOT / "release").rglob("*")):

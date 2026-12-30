@@ -39,7 +39,7 @@ internal sealed interface AppUpdateState {
         val totalBytes: Long
     ) : AppUpdateState
     data class Verifying(val release: AppRelease) : AppUpdateState
-    data class NeedsInstallPermission(val release: AppRelease, val apkPath: String) : AppUpdateState
+    data class NeedsInstallPermission(val release: AppRelease) : AppUpdateState
     data class Installing(val release: AppRelease) : AppUpdateState
     data class Failed(
         val release: AppRelease?,
@@ -49,7 +49,7 @@ internal sealed interface AppUpdateState {
 }
 
 internal class AppUpdater private constructor(private val appContext: Context) {
-    private val io = Executors.newCachedThreadPool()
+    private val io = Executors.newSingleThreadExecutor()
     private val client = OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
@@ -72,9 +72,11 @@ internal class AppUpdater private constructor(private val appContext: Context) {
     private val updatesDir: File
         get() = File(appContext.cacheDir, "updates").apply { mkdirs() }
 
+    @Synchronized
     fun checkForUpdate(force: Boolean = false, ignoreInterval: Boolean = false) {
         val current = _state.value
-        if (current is AppUpdateState.Checking ||
+        if (current is AppUpdateState.NeedsInstallPermission ||
+            current is AppUpdateState.Checking ||
             current is AppUpdateState.Downloading ||
             current is AppUpdateState.Verifying ||
             current is AppUpdateState.Installing
@@ -82,15 +84,15 @@ internal class AppUpdater private constructor(private val appContext: Context) {
 
         val now = System.currentTimeMillis()
         val lastChecked = appContext.preferences.getLong(PREF_LAST_CHECK, 0L)
-        if (!force && !ignoreInterval && lastChecked > 0L && now - lastChecked < CHECK_INTERVAL_MS) return
+        if (!force && !ignoreInterval && lastChecked > 0L && now - lastChecked in 0 until CHECK_INTERVAL_MS) return
 
+        _state.value = AppUpdateState.Checking
         io.execute {
             cleanupOldApks()
-            if (force) _state.value = AppUpdateState.Checking
             val urls = listOf(BuildConfig.APP_UPDATE_URL, BuildConfig.APP_UPDATE_MIRROR_URL)
                 .filter { it.isNotBlank() }
             if (urls.isEmpty()) {
-                if (force) _state.value = AppUpdateState.UpToDate
+                _state.value = current
                 return@execute
             }
 
@@ -122,7 +124,9 @@ internal class AppUpdater private constructor(private val appContext: Context) {
                 }
             }
 
-            if (force && lastError != null) {
+            if (current is AppUpdateState.Available || !force) {
+                _state.value = current
+            } else if (lastError != null) {
                 _state.value = AppUpdateState.Failed(
                     release = null,
                     messageEn = "Could not check for app updates right now",
@@ -132,14 +136,13 @@ internal class AppUpdater private constructor(private val appContext: Context) {
         }
     }
 
-    fun startUpdate(activity: Activity, release: AppRelease) {
+    @Synchronized
+    fun startUpdate(release: AppRelease) {
         val current = _state.value
-        if (current is AppUpdateState.Downloading ||
-            current is AppUpdateState.Verifying ||
-            current is AppUpdateState.Installing
-        ) return
-
-        activeRelease = release
+        if (current !is AppUpdateState.Available && current !is AppUpdateState.Failed &&
+            current !is AppUpdateState.NeedsInstallPermission) return
+        if (release != activeRelease) return
+        _state.value = AppUpdateState.Verifying(release)
         cancelledByUser = false
 
         io.execute {
@@ -148,7 +151,7 @@ internal class AppUpdater private constructor(private val appContext: Context) {
             try {
                 // Reuse already-downloaded verified APK if present (e.g., returning from Settings)
                 val cachedValid = targetApk.isFile &&
-                    targetApk.length() in 1L..MAX_UPDATE_APK_BYTES &&
+                    targetApk.length() == release.sizeBytes &&
                     sha256File(targetApk).equals(release.sha256, ignoreCase = true)
 
                 if (!cachedValid) {
@@ -156,6 +159,7 @@ internal class AppUpdater private constructor(private val appContext: Context) {
                     partApk.delete()
                     _state.value = AppUpdateState.Downloading(release, 0, 0L, release.sizeBytes)
                     downloadApk(release, partApk)
+                    if (cancelledByUser) throw IOException("Cancelled")
                     _state.value = AppUpdateState.Verifying(release)
                     val digest = sha256File(partApk)
                     if (!digest.equals(release.sha256, ignoreCase = true)) {
@@ -185,8 +189,7 @@ internal class AppUpdater private constructor(private val appContext: Context) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                     !appContext.packageManager.canRequestPackageInstalls()
                 ) {
-                    _state.value = AppUpdateState.NeedsInstallPermission(release, targetApk.absolutePath)
-                    activity.runOnUiThread { openUnknownSourcesSettings(activity) }
+                    _state.value = AppUpdateState.NeedsInstallPermission(release)
                     return@execute
                 }
 
@@ -216,15 +219,9 @@ internal class AppUpdater private constructor(private val appContext: Context) {
     }
 
     fun cancelDownload() {
+        if (_state.value !is AppUpdateState.Downloading) return
         cancelledByUser = true
         activeCall?.cancel()
-        activeCall = null
-        val release = when (val cur = _state.value) {
-            is AppUpdateState.Downloading -> cur.release
-            is AppUpdateState.Verifying -> cur.release
-            else -> activeRelease
-        }
-        if (release != null) _state.value = AppUpdateState.Available(release)
     }
 
     fun resumePendingInstallIfPermitted() {
@@ -232,23 +229,8 @@ internal class AppUpdater private constructor(private val appContext: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !appContext.packageManager.canRequestPackageInstalls()
         ) return
-
-        val apkFile = File(current.apkPath)
-        if (!apkFile.isFile) {
-            _state.value = AppUpdateState.Available(current.release)
-            return
-        }
-        io.execute {
-            try {
-                commitPackageInstallerSession(apkFile, current.release)
-            } catch (_: Exception) {
-                _state.value = AppUpdateState.Failed(
-                    release = current.release,
-                    messageEn = "Could not start installer",
-                    messageAr = "تعذر تشغيل مثبت التحديث"
-                )
-            }
-        }
+        // Recheck the cached file, package and certificate after the round trip to Settings.
+        startUpdate(current.release)
     }
 
     fun openInstallPermissionSettings(activity: Activity) {
@@ -259,7 +241,9 @@ internal class AppUpdater private constructor(private val appContext: Context) {
         val release = activeRelease
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                if (confirmIntent != null) {
+                if (confirmIntent == null) {
+                    _state.value = AppUpdateState.Failed(release, "Installer unavailable", "المثبت غير متاح")
+                } else {
                     confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     runCatching { context.startActivity(confirmIntent) }.onFailure {
                         _state.value = AppUpdateState.Failed(
@@ -391,7 +375,7 @@ internal class AppUpdater private constructor(private val appContext: Context) {
         }.use { response ->
             val body = response.body ?: throw IOException("Empty body")
             val contentLength = body.contentLength().takeIf { it > 0L } ?: release.sizeBytes
-            if (contentLength > MAX_UPDATE_APK_BYTES) throw IOException("APK exceeds size limit")
+            if (contentLength != release.sizeBytes) throw IOException("Unexpected APK size")
 
             var totalRead = 0L
             var lastEmitAt = 0L
@@ -404,7 +388,7 @@ internal class AppUpdater private constructor(private val appContext: Context) {
                         val count = input.read(buffer)
                         if (count < 0) break
                         totalRead += count
-                        if (totalRead > MAX_UPDATE_APK_BYTES) throw IOException("APK exceeds size limit")
+                        if (totalRead > release.sizeBytes) throw IOException("APK exceeds size limit")
                         out.write(buffer, 0, count)
 
                         val now = System.currentTimeMillis()
@@ -417,6 +401,7 @@ internal class AppUpdater private constructor(private val appContext: Context) {
                     }
                 }
             }
+            if (totalRead != release.sizeBytes) throw IOException("Incomplete APK")
         }
     }
 

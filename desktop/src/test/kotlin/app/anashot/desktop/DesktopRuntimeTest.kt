@@ -47,6 +47,7 @@ class DesktopRuntimeTest {
             assertTrue("Expected yacine in $ids", "yacine" in ids)
             assertTrue("Expected oscar in $ids", "oscar" in ids)
             assertTrue("Expected genraltv in $ids", "genraltv" in ids)
+            assertTrue("Expected koraplus in $ids", "koraplus" in ids)
         } finally {
             tmp.deleteRecursively()
         }

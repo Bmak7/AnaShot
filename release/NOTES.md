@@ -1,14 +1,20 @@
-# AnaShot 0.6.10 Pilot
+# AnaShot 0.7.0 for Android
 
-One APK for Android phones, Android TV and Google TV, Android 7.0 or newer. Install **AnaShot-0.6.10-pilot.apk** over earlier pilots (or update in-app from earlier pilots). This prerelease uses the development signing certificate.
+Install **AnaShot-0.7.0-pilot.apk** on Android 7.0 or newer, including Android TV and Google TV. This build upgrades the existing pilot in place. Keep your previous installation to retain settings.
 
-- **4K Live Streaming Fix**:
-  - Locked live playback speed to exact `1.00x` to prevent 4K50 speed-chasing frame drops on Android phones and Android TV.
-  - Raised adaptive live buffer to `64 MB` (`28 MB` on low-RAM devices) with trimming allocator and async MediaCodec queueing.
-  - Added transfer-aware initial stall watchdog (`8s` fail-fast on 0 bytes, `18s` when bytes are actively flowing for large 15+ MB 4K segments) + 2 transient chunk retries.
-- **Channels & Search**:
-  - Added `TOD 1-6` sports channels ranked right after `beIN SPORTS`.
-  - Scoped channel search to the currently selected provider tab (YacineTV, OS TV, GENRAL TV) while searching across all channels on `beIN SPORTS` / `Algeria`.
-- **Bundled Catalog 13**: Includes `YacineTV v10` (synced rotated catalog cert + `xxx004` fallback), `OS TV v3`, and `GENRAL TV v2`.
+## What changed
 
-The application ID is `app.anashot.pilot`, version code 16. Compare the APK digest with `SHA256SUMS`. Its certificate SHA-256 fingerprint is `e049f05a3e8edb0769fa4b4ff4043b0b64197dd850f75d9e81259cbad3fcbbba`.
+- When a newer version is available, review the changes, download size and version in English or Arabic. Choose **Update** or **Later**. To return, open **Settings → App updates**. Android asks you to confirm the installation.
+- The matches, channels, player and stats screens now adapt to phones, tablets, foldables and TV remotes.
+- Choose **Settings → Match schedule → KoraPlus** to see fixtures and live scores. For listed broadcasts, **Watch on KoraPlus** opens the official player in your browser. KoraPlus has no separate channel list.
+- Signed catalog 14 includes YacineTV, OS TV, GENRAL TV and KoraPlus. Provider updates remain independent of APK updates.
+
+## التغييرات
+
+- راجع الإصدار الجديد وحجم التنزيل واختر **تحديث** أو **لاحقاً**. يمكنك العودة إلى **الإعدادات ← تحديثات التطبيق**. أكّد التثبيت عندما يطلب أندرويد ذلك.
+- تتكيّف شاشات المباريات والقنوات والمشغّل والإحصائيات مع الهواتف والأجهزة اللوحية والتلفزيون.
+- اختر **KoraPlus** من جدول المباريات لمتابعة النتائج المباشرة. يفتح زر **شاهد على KoraPlus** المشغّل الرسمي في المتصفح عند توفر البث.
+
+## Verification
+
+The package is `app.anashot.pilot`, version code 20. This build retains the development signing certificate used by previous pilots. The SHA-256 certificate fingerprint is `e049f05a3e8edb0769fa4b4ff4043b0b64197dd850f75d9e81259cbad3fcbbba`. Check the APK against `SHA256SUMS`. The source archive includes the app and shared code. [Provider source and notices](https://github.com/Bmak7/AnaShot-Providers/releases/tag/catalog-14) are distributed separately.

@@ -17,18 +17,22 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -81,6 +85,8 @@ class PlayerActivity : ComponentActivity() {
     private var failed by mutableStateOf(false)
     private var controls by mutableStateOf(true)
     private var openMenu by mutableStateOf<PlayerMenu?>(null)
+    private var trackSettingsOpen by mutableStateOf(false)
+    private var hasExtraTracks by mutableStateOf(false)
     private var interaction by mutableIntStateOf(0)
     private var wakingKey = 0
     private var locked by mutableStateOf(false)
@@ -131,8 +137,6 @@ class PlayerActivity : ComponentActivity() {
         if (isFinishing) return
         val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val lowRam = am?.isLowRamDevice == true
-        // 4K sports HLS segments (e.g., beIN 4K) can be ~15-16 MB per 10s segment.
-        // The old 16 MB targetBufferBytes stopped prefetching after 1 segment, causing 10s stalls.
         val allocator = DefaultAllocator(/* trimOnReset = */ true, C.DEFAULT_BUFFER_SEGMENT_SIZE)
         val buffers = DefaultLoadControl.Builder()
             .setAllocator(allocator)
@@ -162,6 +166,14 @@ class PlayerActivity : ComponentActivity() {
                 addListener(object : Player.Listener {
                     override fun onVideoSizeChanged(videoSize: VideoSize) {
                         videoHeight = videoSize.height
+                    }
+
+                    override fun onTracksChanged(tracks: Tracks) {
+                        val audioCount = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                            .sumOf { g -> (0 until g.length).count { g.isTrackSupported(it) } }
+                        val textCount = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                            .sumOf { g -> (0 until g.length).count { g.isTrackSupported(it) } }
+                        hasExtraTracks = audioCount > 1 || textCount > 0
                     }
 
                     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
@@ -215,6 +227,7 @@ class PlayerActivity : ComponentActivity() {
         selectedStream = null
         recovering = null
         switched = false
+        hasExtraTracks = false
         interaction++
         recordLastPlayed(selected, selected.qualityLabel ?: cleanStreamQuality(sessionVariant.quality))
         val queue = PlaybackQueue(game.broadcasts, selected, sessionVariant)
@@ -287,12 +300,17 @@ class PlayerActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         pip = isInPictureInPictureMode
         controls = !pip
+        if (pip) {
+            openMenu = null
+            trackSettingsOpen = false
+        }
         interaction++
     }
 
     private fun minimize() {
         if (Build.VERSION.SDK_INT < 26) return
         openMenu = null
+        trackSettingsOpen = false
         val params = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
         enterPictureInPictureMode(params)
     }
@@ -314,7 +332,7 @@ class PlayerActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_MEDIA_REWIND -> { move(-10_000); return true }
                 KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { move(10_000); return true }
             }
-            if (!controls && !locked) {
+            if (!controls && !locked && !trackSettingsOpen) {
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> { move(-10_000); return true }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> { move(10_000); return true }
@@ -334,23 +352,42 @@ class PlayerActivity : ComponentActivity() {
     private fun Screen() {
         val ar = LocalArabic.current
         val tv = LocalTv.current
+        val metrics = LocalWindowMetrics.current
         val player = engine ?: return
-        BackHandler(openMenu != null) { openMenu = null; interaction++ }
-        BackHandler(locked) { locked = false; controls = true; interaction++ }
+        val recoveryFocus = remember { FocusRequester() }
+
+        BackHandler(trackSettingsOpen) { trackSettingsOpen = false; interaction++ }
+        BackHandler(!trackSettingsOpen && openMenu != null) { openMenu = null; interaction++ }
+        BackHandler(!trackSettingsOpen && openMenu == null && locked) { locked = false; controls = true; interaction++ }
+
         LaunchedEffect(switched, buffering, selectedStream) {
             if (switched && !buffering) {
                 delay(4000)
                 switched = false
             }
         }
-        LaunchedEffect(controls, playing, interaction, failed, openMenu, buffering, scrubbing, locked) {
-            if (controls && (playing || locked) && !failed && openMenu == null && !buffering && !scrubbing) {
-                delay(if (locked) 2000 else 5000)
+        LaunchedEffect(controls, playing, interaction, failed, openMenu, trackSettingsOpen, buffering, scrubbing, locked) {
+            if (controls && (playing || locked) && !failed && openMenu == null && !trackSettingsOpen && !buffering && !scrubbing) {
+                delay(if (locked) 2200 else 5000)
                 controls = false
             }
         }
+        LaunchedEffect(failed, tv) {
+            if (tv && failed) runCatching { recoveryFocus.requestFocus() }
+        }
+
         val pipSupported = !tv && Build.VERSION.SDK_INT >= 26 &&
             packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        val hudHorizontalPad = when (metrics.formFactor) {
+            FormFactor.TV -> 36.dp
+            FormFactor.EXPANDED -> 28.dp
+            else -> 20.dp
+        }
+        val hudVerticalPad = when (metrics.formFactor) {
+            FormFactor.TV -> 24.dp
+            FormFactor.EXPANDED -> 18.dp
+            else -> 12.dp
+        }
 
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(
@@ -414,13 +451,19 @@ class PlayerActivity : ComponentActivity() {
             if (buffering) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Lime)
 
             if (controls && locked) {
-                ControlButton(
-                    tr("Unlock", "إلغاء القفل"),
-                    { locked = false; interaction++ },
-                    Modifier.align(Alignment.TopEnd).padding(20.dp),
-                    fill = Lime
+                Row(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.displayCutout)
+                        .padding(top = 20.dp)
+                        .border(1.dp, Lime.copy(alpha = 0.5f), Pill)
+                        .action(Pill, GlassSurface) { locked = false; interaction++ }
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.Lock, null, tint = Navy)
+                    Icon(Icons.Default.LockOpen, null, tint = Lime, modifier = Modifier.size(18.dp))
+                    Label(tr("Tap to unlock controls", "انقر لإلغاء قفل التحكم"), 13, White, FontWeight.Bold)
                 }
             } else if (controls) {
                 Box(
@@ -429,30 +472,48 @@ class PlayerActivity : ComponentActivity() {
                         .background(
                             Brush.verticalGradient(
                                 0f to Color.Black.copy(.88f),
-                                .36f to Color.Black.copy(.14f),
-                                .56f to Color.Black.copy(.14f),
+                                .34f to Color.Black.copy(.12f),
+                                .58f to Color.Black.copy(.12f),
                                 1f to Color.Black.copy(.94f)
                             )
                         )
-                        .windowInsetsPadding(WindowInsets.displayCutout)
-                        .padding(horizontal = if (tv) 34.dp else 20.dp, vertical = if (tv) 24.dp else 12.dp)
+                        .windowInsetsPadding(
+                            if (tv) WindowInsets.safeDrawing
+                            else WindowInsets.displayCutout.union(
+                                WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                            )
+                        )
+                        .padding(horizontal = hudHorizontalPad, vertical = hudVerticalPad)
                 ) {
+                    // Top Broadcast Header with Scoreboard Crests / Channel Logo
                     Row(
-                        Modifier.align(Alignment.TopCenter),
+                        Modifier.align(Alignment.TopCenter).fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        ControlButton(tr("Back to matches", "العودة للمباريات"), { finish() }) {
+                        ControlButton(tr("Back to matches", "العودة للمباريات"), { finish() }, size = if (tv) 46.dp else 42.dp) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = White)
                         }
+
+                        if (game.isChannel) {
+                            ChannelLogo(
+                                imageUrl = game.logoUrl ?: game.homeLogo,
+                                name = game.channel.orEmpty(),
+                                size = if (tv) 42.dp else 36.dp
+                            )
+                        } else {
+                            TeamCrest(game.homeLogo, game.homeMark, game.match.home.name, if (tv) 34.dp else 28.dp)
+                        }
+
                         if (game.live) {
                             LiveTag(game.match.minute, true)
                         }
-                        Column(Modifier.weight(1f)) {
+
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                 Label(
                                     game.channel ?: (game.home(ar) + "   " + game.score(ar) + "   " + game.away(ar)),
-                                    if (tv) 20 else 16,
+                                    if (tv) 19 else if (metrics.isExpanded) 17 else 15,
                                     White,
                                     FontWeight.Bold
                                 )
@@ -464,9 +525,34 @@ class PlayerActivity : ComponentActivity() {
                                     game.commentary
                                 ).joinToString("  ·  ")
                                 if (sub.isNotBlank()) Label(sub, 12, Muted)
+                            } else if (!game.group.isNullOrBlank()) {
+                                Label(game.group!!, 11, Muted)
                             }
                         }
+
+                        if (!game.isChannel && (metrics.isExpanded || tv)) {
+                            TeamCrest(game.awayLogo, game.awayMark, game.match.away.name, if (tv) 34.dp else 28.dp)
+                        }
+
                         PlayerStatusInfo()
+
+                        ControlButton(
+                            tr("Playback & tracks", "إعدادات البث والمسارات"),
+                            {
+                                openMenu = null
+                                trackSettingsOpen = true
+                                interaction++
+                            },
+                            size = 40.dp
+                        ) {
+                            Icon(
+                                Icons.Default.Tune,
+                                null,
+                                Modifier.size(18.dp),
+                                tint = if (hasExtraTracks) Lime else White
+                            )
+                        }
+
                         if (pipSupported) {
                             ControlButton(tr("Picture in picture", "صورة داخل صورة"), ::minimize, size = 40.dp) {
                                 Icon(Icons.Default.PictureInPictureAlt, null, Modifier.size(18.dp), tint = White)
@@ -477,7 +563,9 @@ class PlayerActivity : ComponentActivity() {
                                 openMenu = null
                                 locked = true
                                 interaction++
-                            }, size = 40.dp) { Icon(Icons.Default.Lock, null, Modifier.size(18.dp), tint = White) }
+                            }, size = 40.dp) {
+                                Icon(Icons.Default.Lock, null, Modifier.size(18.dp), tint = White)
+                            }
                         }
                     }
 
@@ -506,39 +594,55 @@ class PlayerActivity : ComponentActivity() {
                         }
                     }
 
-                    // Center: Normal transport when active, OR 1-tap Recovery overlay when stream fails
+                    // Center: Normal transport when active, OR focus-safe 1-tap Recovery card when stream fails
                     if (failed) {
-                        Column(
-                            Modifier.align(Alignment.Center),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = GlassSurface,
+                            border = BorderStroke(1.dp, Coral.copy(alpha = 0.35f)),
+                            modifier = Modifier.align(Alignment.Center)
                         ) {
-                            Label(
-                                tr("Stream interrupted", "توقف البث مؤقتاً"),
-                                14,
-                                Coral,
-                                FontWeight.Bold,
-                                Modifier
-                                    .background(Coral.copy(alpha = 0.16f), Pill)
-                                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                nextProviderOption?.let { nextOpt ->
-                                    Action(
-                                        text = tr("Switch to ${nextOpt.name}", "التبديل إلى ${nextOpt.name}"),
-                                        primary = true
-                                    ) {
-                                        openMenu = null
-                                        preferences.edit().putString("provider", nextOpt.providerId).apply()
-                                        sessionVariant = Variant(null, null)
-                                        broadcast = nextOpt.broadcast
-                                        startStream()
+                            Column(
+                                Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    PulsingDot(Coral, 7.dp)
+                                    Label(
+                                        tr("Stream interrupted", "توقف البث مؤقتاً"),
+                                        15,
+                                        Coral,
+                                        FontWeight.Bold
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (nextProviderOption != null) {
+                                        Action(
+                                            text = tr("Switch to ${nextProviderOption.name}", "التبديل إلى ${nextProviderOption.name}"),
+                                            modifier = Modifier.focusRequester(recoveryFocus),
+                                            primary = true
+                                        ) {
+                                            openMenu = null
+                                            preferences.edit().putString("provider", nextProviderOption.providerId).apply()
+                                            sessionVariant = Variant(null, null)
+                                            broadcast = nextProviderOption.broadcast
+                                            startStream()
+                                        }
+                                        Action(
+                                            text = tr("Retry", "إعادة المحاولة")
+                                        ) { startStream() }
+                                    } else {
+                                        Action(
+                                            text = tr("Retry", "إعادة المحاولة"),
+                                            modifier = Modifier.focusRequester(recoveryFocus),
+                                            primary = true
+                                        ) { startStream() }
                                     }
                                 }
-                                Action(
-                                    text = tr("Retry", "إعادة المحاولة"),
-                                    primary = nextProviderOption == null
-                                ) { startStream() }
                             }
                         }
                     } else {
@@ -562,8 +666,9 @@ class PlayerActivity : ComponentActivity() {
                                 FontWeight.Bold,
                                 Modifier
                                     .align(Alignment.Center)
-                                    .offset(y = if (tv) 74.dp else 60.dp)
-                                    .background(Navy.copy(alpha = .92f), Pill)
+                                    .offset(y = if (tv) 76.dp else 62.dp)
+                                    .background(GlassSurface, Pill)
+                                    .border(1.dp, Lime.copy(alpha = 0.35f), Pill)
                                     .padding(horizontal = 14.dp, vertical = 6.dp)
                             )
                         }
@@ -624,6 +729,7 @@ class PlayerActivity : ComponentActivity() {
                             .fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        // RTL-safe start-aligned popovers directly above the control bar
                         if (openMenu == PlayerMenu.QUALITY && qualityOptions.size > 1) {
                             PlayerMenuPopover(
                                 title = tr("Quality", "الجودة"),
@@ -642,11 +748,11 @@ class PlayerActivity : ComponentActivity() {
                                         startStream()
                                     }
                                 },
-                                modifier = Modifier.padding(start = 64.dp)
+                                modifier = Modifier.align(Alignment.Start)
                             )
                         } else if (openMenu == PlayerMenu.PROVIDER && providerOptions.size > 1) {
                             PlayerMenuPopover(
-                                title = tr("Provider", "المصدر"),
+                                title = tr("Choose source", "اختر المصدر"),
                                 items = providerOptions.map { it.name to it.selected },
                                 onSelect = { idx ->
                                     val option = providerOptions.getOrNull(idx) ?: return@PlayerMenuPopover
@@ -659,7 +765,7 @@ class PlayerActivity : ComponentActivity() {
                                         startStream()
                                     }
                                 },
-                                modifier = Modifier.padding(start = 136.dp)
+                                modifier = Modifier.align(Alignment.Start)
                             )
                         }
 
@@ -670,10 +776,16 @@ class PlayerActivity : ComponentActivity() {
                             hasMultipleQualities = qualityOptions.size > 1,
                             providerLabel = activeProviderLabel,
                             hasMultipleProviders = providerOptions.size > 1,
+                            hasExtraTracks = hasExtraTracks,
                             openMenu = openMenu,
                             onToggleMenu = { menu ->
                                 interaction++
                                 openMenu = if (openMenu == menu) null else menu
+                            },
+                            onOpenTracks = {
+                                openMenu = null
+                                trackSettingsOpen = true
+                                interaction++
                             },
                             onPip = if (pipSupported) ({
                                 openMenu = null
@@ -695,6 +807,23 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
 
+            if (trackSettingsOpen) {
+                PlayerSettings(
+                    player = player,
+                    resize = resize,
+                    cycleSize = {
+                        resize = (resize + 1) % 3
+                        preferences.edit().putInt("resize", resize).apply()
+                        interaction++
+                    },
+                    pip = if (pipSupported) ::minimize else null,
+                    dismiss = {
+                        trackSettingsOpen = false
+                        interaction++
+                    }
+                )
+            }
+
             hint?.let {
                 Label(
                     it,
@@ -703,8 +832,9 @@ class PlayerActivity : ComponentActivity() {
                     FontWeight.Bold,
                     Modifier
                         .align(Alignment.Center)
-                        .background(Navy.copy(alpha = 0.92f), Pill)
-                        .padding(horizontal = 18.dp, vertical = 12.dp)
+                        .background(GlassSurface, Pill)
+                        .border(1.dp, Lime.copy(alpha = 0.35f), Pill)
+                        .padding(horizontal = 18.dp, vertical = 11.dp)
                 )
             }
         }

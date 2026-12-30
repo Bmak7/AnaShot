@@ -118,10 +118,12 @@ internal class DesktopProviderRuntime(
         }
         // 1. Restore cached RSA-verified OTA JVM providers first.
         val cachedEnvelopeFile = File(providersDir, "providers.json")
+        var cachedIds = emptySet<String>()
         if (cachedEnvelopeFile.isFile) {
             runCatching {
                 val cat = DesktopCatalog.verify(cachedEnvelopeFile.readText(Charsets.UTF_8), publicKeyB64)
                 currentRevision = cat.revision
+                cachedIds = cat.entries.map { it.id }.toSet()
                 for (entry in cat.entries) {
                     if (entry.revoked || entry.api != PROVIDER_API) continue
                     val digest = entry.jvmDigest ?: continue
@@ -132,10 +134,9 @@ internal class DesktopProviderRuntime(
                 }
             }
         }
-        // 2. Fall back to bundled local JVM providers if any provider isn't in OTA cache yet.
-        if (loaded.isEmpty()) {
-            loadLocalBundledProviders()
-        }
+        // Local builds can bundle new providers before the next catalog is published.
+        // Keep the signed catalog authoritative for every ID it covers, including revocations.
+        loadLocalBundledProviders(cachedIds)
         return DesktopProviderReport(
             message = if (loaded.isEmpty()) "No providers loaded yet" else "Loaded ${loaded.size} providers",
             installed = loaded.values.sortedBy { it.entry.id },
@@ -194,7 +195,7 @@ internal class DesktopProviderRuntime(
         return DesktopProviderReport(msg, loaded.values.sortedBy { it.entry.id }, currentRevision, updated)
     }
 
-    private fun loadLocalBundledProviders() {
+    private fun loadLocalBundledProviders(excluded: Set<String> = emptySet()) {
         val dir = localProvidersDir ?: return
         val manifestFile = File(dir, "providers-local.json")
         if (!manifestFile.isFile) return
@@ -203,7 +204,7 @@ internal class DesktopProviderRuntime(
             val arr = root.getJSONArray("providers")
             for (i in 0 until arr.length()) {
                 val p = arr.getJSONObject(i)
-                if (p.optBoolean("revoked", false)) continue
+                if (p.optBoolean("revoked", false) || p.getString("id") in excluded) continue
                 val api = p.optInt("api", 0)
                 if (api != PROVIDER_API) continue
                 val jarFile = File(dir, p.getString("file"))

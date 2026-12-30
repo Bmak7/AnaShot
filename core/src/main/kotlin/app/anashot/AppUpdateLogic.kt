@@ -2,7 +2,6 @@ package app.anashot
 
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.net.URL
 import java.security.KeyFactory
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
@@ -26,36 +25,32 @@ data class AppRelease(
     fun notes(arabic: Boolean): String = if (arabic) notesAr.ifBlank { notesEn } else notesEn.ifBlank { notesAr }
 }
 
-fun isAllowedUpdateManifestUrl(location: String, allowLocalhost: Boolean = false): Boolean {
-    val url = runCatching { URL(location) }.getOrNull() ?: return false
-    if (url.userInfo != null) return false
-    if (allowLocalhost && url.protocol == "http" && url.host == "127.0.0.1" && url.port in 1024..65535) {
-        return true
-    }
-    if (url.protocol != "https") return false
-    val host = url.host.lowercase(Locale.ROOT)
-    val path = url.path
-    return (host == "github.com" && path.startsWith("/Bmak7/AnaShot/releases/")) ||
-        (host == "raw.githubusercontent.com" && path.startsWith("/Bmak7/AnaShot/")) ||
-        host == "objects.githubusercontent.com" ||
-        host == "release-assets.githubusercontent.com" ||
-        host.endsWith(".githubusercontent.com")
+private fun allowedUpdateUrl(location: String, local: Boolean, manifest: Boolean): Boolean {
+    val url = runCatching { java.net.URI(location) }.getOrNull() ?: return false
+    if (url.userInfo != null || url.fragment != null || url.normalize() != url) return false
+    if (local && url.scheme == "http" && url.host == "127.0.0.1" && url.port in 1024..65535) return true
+    if (url.scheme != "https" || url.port !in listOf(-1, 443)) return false
+    // GitHub redirects the release download to a short-lived, signed asset URL.
+    if (url.host == "objects.githubusercontent.com" || url.host == "release-assets.githubusercontent.com") return true
+    val path = url.rawPath ?: return false
+    if (url.query != null || path.contains('%')) return false
+    if (manifest && url.host == "raw.githubusercontent.com") return path in setOf(
+        "/Bmak7/AnaShot-Releases/main/app-update.json",
+        "/Bmak7/AnaShot/main/release/pilot-update.json",
+        "/Bmak7/AnaShot/main/release/stable-update.json"
+    )
+    if (url.host != "github.com") return false
+    val prefix = "/Bmak7/AnaShot(?:-Releases)?/releases/"
+    val download = "(?:latest/download|download/[A-Za-z0-9._-]+)"
+    val file = if (manifest) "app-update[.]json" else "[A-Za-z0-9._-]+[.]apk"
+    return Regex("$prefix$download/$file").matches(path)
 }
 
-fun isAllowedUpdateApkUrl(location: String, allowLocalhost: Boolean = false): Boolean {
-    val url = runCatching { URL(location) }.getOrNull() ?: return false
-    if (url.userInfo != null) return false
-    if (allowLocalhost && url.protocol == "http" && url.host == "127.0.0.1" && url.port in 1024..65535) {
-        return true
-    }
-    if (url.protocol != "https") return false
-    val host = url.host.lowercase(Locale.ROOT)
-    val path = url.path
-    return (host == "github.com" && path.startsWith("/Bmak7/AnaShot/releases/download/")) ||
-        host == "objects.githubusercontent.com" ||
-        host == "release-assets.githubusercontent.com" ||
-        host.endsWith(".githubusercontent.com")
-}
+fun isAllowedUpdateManifestUrl(location: String, allowLocalhost: Boolean = false) =
+    allowedUpdateUrl(location, allowLocalhost, manifest = true)
+
+fun isAllowedUpdateApkUrl(location: String, allowLocalhost: Boolean = false) =
+    allowedUpdateUrl(location, allowLocalhost, manifest = false)
 
 fun verifySignedAppRelease(
     envelope: String,

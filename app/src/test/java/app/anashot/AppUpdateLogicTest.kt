@@ -106,6 +106,21 @@ class AppUpdateLogicTest {
         assertTrue(isAllowedUpdateApkUrl("http://127.0.0.1:18731/AnaShot.apk", allowLocalhost = true))
     }
 
+    @Test fun dedicatedReleaseChannelAndLegacyUpgrade() {
+        val repo = "https://github.com/Bmak7/AnaShot-Releases/releases"
+        val apk = "$repo/download/v0.7.0-pilot/AnaShot-0.7.0-pilot.apk"
+        assertTrue(isAllowedUpdateManifestUrl("$repo/latest/download/app-update.json"))
+        assertTrue(isAllowedUpdateManifestUrl("https://raw.githubusercontent.com/Bmak7/AnaShot-Releases/main/app-update.json"))
+        assertTrue(isAllowedUpdateApkUrl("https://github.com/Bmak7/AnaShot/releases/download/pilot-channel/AnaShot-0.7.0-pilot.apk"))
+        val envelope = signEnvelope(samplePayload(versionCode = 20, apkUrl = apk))
+        assertEquals(apk, verifySignedAppRelease(envelope, publicKeyB64, "pilot", 16, 24)?.apkUrl)
+        assertNull(verifySignedAppRelease(envelope, publicKeyB64, "pilot", 20, 24))
+        assertFalse(isAllowedUpdateApkUrl(apk.replace("github.com/", "github.com:8080/")))
+        assertFalse(isAllowedUpdateApkUrl(apk.replace("Bmak7", "Elsewhere")))
+        assertFalse(isAllowedUpdateManifestUrl("https://raw.githubusercontent.com/Other/repo/main/app-update.json"))
+        assertFalse(isAllowedUpdateManifestUrl("$repo/download/../app-update.json"))
+    }
+
     @Test
     fun formatsFileSizesReadable() {
         assertEquals("512 B", formatBytes(512L))
