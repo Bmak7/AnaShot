@@ -271,7 +271,11 @@ internal fun SettingsPanel(
                     val scheduleOptions = report.installed
                         .filterNot { it.provider is ChannelsOnly }
                         .sortedBy { providerDisplayOrder(it.entry.id) }
-                        .map { it.entry.id to it.entry.name } + ("all" to tr("All", "الكل"))
+                        .map { it.entry.id to it.entry.name } +
+                        listOf(
+                            SOFASCORE_SCHEDULE_ID to "Sofascore",
+                            "all" to tr("All", "الكل")
+                        )
                     scheduleOptions.forEach { (id, label) ->
                         FilterChipPill(label = label, selected = scheduleSource == id, compact = true) {
                             onScheduleSourceChange(id)
@@ -286,6 +290,7 @@ internal fun SettingsPanel(
         for ((entry, provider) in report.installed) {
             val enabled = entry.id !in disabled
             val configurable = provider is ConfigurableFeed
+            val drama = entry.id == DRAMA_LIVE
             val currentOverride = urls[entry.id].orEmpty().trim()
             val isEditing = editingProviderId == entry.id
             var draftUrl by remember(entry.id, currentOverride) { mutableStateOf(currentOverride) }
@@ -313,7 +318,10 @@ internal fun SettingsPanel(
                                 Label(entry.name, 15, White, FontWeight.Bold)
                                 SourceBadgePill("v${entry.version}", highlighted = enabled)
                             }
-                            val endpointLabel = if (currentOverride.isBlank()) {
+                            val endpointLabel = if (drama) {
+                                if (currentOverride.isBlank()) tr("Add FG code or playlist link", "أضف رمز FG أو رابط قائمة")
+                                else tr("Playlist configured", "تم إعداد قائمة التشغيل")
+                            } else if (currentOverride.isBlank()) {
                                 tr("Auto discovery", "اكتشاف تلقائي")
                             } else {
                                 val host = runCatching { URI(currentOverride).host }.getOrNull().orEmpty()
@@ -321,7 +329,7 @@ internal fun SettingsPanel(
                             }
                             Label(endpointLabel, 11, if (currentOverride.isBlank()) Muted else Lime)
                         }
-                        if (configurable && !LocalTv.current) {
+                        if (configurable && (drama || !LocalTv.current)) {
                             IconOrb(
                                 icon = Icons.Default.Tune,
                                 description = tr("Configure ${entry.name}", "إعداد ${entry.name}"),
@@ -355,7 +363,9 @@ internal fun SettingsPanel(
                                 },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
-                                placeholder = { Label("https://example.org", 12, Dim) },
+                                placeholder = { Label(if (drama) tr("FG code, FG link or HTTPS M3U link", "رمز FG أو رابطه أو رابط M3U آمن") else "https://example.org", 12, Dim) },
+                                visualTransformation = if (drama) androidx.compose.ui.text.input.PasswordVisualTransformation()
+                                    else androidx.compose.ui.text.input.VisualTransformation.None,
                                 shape = RoundedCornerShape(12.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedContainerColor = Panel,
@@ -369,7 +379,8 @@ internal fun SettingsPanel(
                             )
                             if (endpointError) {
                                 Label(
-                                    tr("Enter a valid https:// URL or leave blank for auto discovery.", "أدخل رابط https:// صالح أو اتركه فارغاً للاكتشاف التلقائي."),
+                                    if (drama) tr("Enter an FG code, an FG link or an HTTPS playlist URL.", "أدخل رمز FG أو رابطه أو رابط قائمة HTTPS.")
+                                    else tr("Enter a valid https:// URL or leave blank for auto discovery.", "أدخل رابط https:// صالح أو اتركه فارغاً للاكتشاف التلقائي."),
                                     11,
                                     Coral,
                                     lines = 2
@@ -385,8 +396,10 @@ internal fun SettingsPanel(
                                     primary = true,
                                     compact = true
                                 ) {
-                                    val cleaned = draftUrl.trim().trimEnd('/')
-                                    val valid = cleaned.isEmpty() || runCatching {
+                                    val cleaned = if (drama) draftUrl.trim() else draftUrl.trim().trimEnd('/')
+                                    val valid = cleaned.isEmpty() || if (drama) runCatching {
+                                        (provider as ConfigurableFeed).withEndpoint(cleaned)
+                                    }.isSuccess else runCatching {
                                         val u = URI(cleaned)
                                         u.scheme?.lowercase() == "https" && !u.host.isNullOrBlank()
                                     }.getOrDefault(false)
@@ -399,7 +412,7 @@ internal fun SettingsPanel(
                                 }
                                 if (currentOverride.isNotBlank()) {
                                     Action(
-                                        text = tr("Reset", "تلقائي"),
+                                        text = if (drama) tr("Clear", "مسح") else tr("Reset", "تلقائي"),
                                         compact = true
                                     ) {
                                         draftUrl = ""
@@ -747,7 +760,7 @@ internal fun BroadcastPanel(
 
         if (onOpenStats != null) {
             Action(
-                text = tr("Goals, assists & stats", "الأهداف والتمريرات والإحصائيات"),
+                text = tr("Match Center · Lineups & stats", "مركز المباراة · التشكيلة والإحصائيات"),
                 modifier = Modifier.fillMaxWidth(),
                 icon = { Icon(Icons.Default.QueryStats, null, Modifier.size(18.dp), tint = it) },
                 onClick = onOpenStats

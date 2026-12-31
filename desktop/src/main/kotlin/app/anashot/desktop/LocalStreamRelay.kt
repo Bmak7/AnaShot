@@ -237,6 +237,50 @@ internal class LocalStreamRelay(baseClient: OkHttpClient = defaultRelayClient())
             if (!session.track(call)) return
             try {
                 call.execute().use { resp ->
+                    // Object storage hosts like s3.g.megas4.com reject HEAD with HTTP 400/403/405
+                    // while supporting GET with Range: bytes=0-0 (HTTP 206). Synthesize HEAD via 1-byte Range GET.
+                    if (method == "HEAD" && resp.code in listOf(400, 403, 405)) {
+                        val probeHeaders = headersBuilder.build().newBuilder()
+                            .removeAll("Range")
+                            .add("Range", "bytes=0-0")
+                            .build()
+                        val probeReq = Request.Builder()
+                            .url(upstreamUrl)
+                            .get()
+                            .headers(probeHeaders)
+                            .tag(Session::class.java, session)
+                            .build()
+                        val probeCall = client.newCall(probeReq)
+                        if (session.track(probeCall)) {
+                            try {
+                                probeCall.execute().use { probeResp ->
+                                    if (probeResp.isSuccessful || probeResp.code == 206) {
+                                        val ct = probeResp.header("Content-Type") ?: "application/octet-stream"
+                                        val totalLen = probeResp.header("Content-Range")
+                                            ?.substringAfter('/', "")
+                                            ?.trim()
+                                            ?.takeIf { it.isNotEmpty() && it != "*" }
+                                            ?: probeResp.header("Content-Length")
+                                        val acceptRanges = probeResp.header("Accept-Ranges")
+                                            ?: if (probeResp.code == 206) "bytes" else null
+                                        val hdr = buildString {
+                                            append("HTTP/1.1 200 OK\r\n")
+                                            append("Content-Type: $ct\r\n")
+                                            totalLen?.let { append("Content-Length: $it\r\n") }
+                                            acceptRanges?.let { append("Accept-Ranges: $it\r\n") }
+                                            append("Cache-Control: no-cache\r\nConnection: close\r\n\r\n")
+                                        }
+                                        output.write(hdr.toByteArray(Charsets.US_ASCII))
+                                        output.flush()
+                                        return
+                                    }
+                                }
+                            } finally {
+                                session.untrack(probeCall)
+                            }
+                        }
+                    }
+
                     if (!resp.isSuccessful && resp.code != 206) {
                         reportFailure(session, "HTTP ${resp.code} from ${resp.request.url.host}")
                     }

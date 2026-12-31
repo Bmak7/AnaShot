@@ -31,9 +31,10 @@ internal object DesktopImageLoader {
         }
     )
 
-    suspend fun load(url: String?): LoadedDesktopImage? {
+    suspend fun load(url: String?, maxDim: Int = 160): LoadedDesktopImage? {
         val clean = url?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") } ?: return null
-        cache[clean]?.let { return it }
+        val cacheKey = if (maxDim == 160) clean else "$clean@$maxDim"
+        cache[cacheKey]?.let { return it }
         return withContext(Dispatchers.IO) {
             runCatching {
                 val req = Request.Builder()
@@ -47,14 +48,14 @@ internal object DesktopImageLoader {
                     val rawImg = SkiaImage.makeFromEncoded(bytes)
                     try {
                         val plate = detectLogoPlate(rawImg)
-                        val scaled = downscaleIfNeeded(rawImg, maxDim = 160)
+                        val scaled = downscaleIfNeeded(rawImg, maxDim = maxDim)
                         val bitmap = try {
                             scaled.toComposeImageBitmap()
                         } finally {
                             if (scaled !== rawImg) scaled.close()
                         }
                         val loaded = LoadedDesktopImage(bitmap, plate)
-                        cache[clean] = loaded
+                        cache[cacheKey] = loaded
                         loaded
                     } finally {
                         rawImg.close()

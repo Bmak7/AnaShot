@@ -21,8 +21,8 @@ val generateDesktopConfig by tasks.registering {
             package app.anashot.desktop
 
             internal object DesktopBuildConfig {
-                const val VERSION_NAME = "0.6.15"
-                const val VERSION_CODE = 19
+                const val VERSION_NAME = "0.6.16"
+                const val VERSION_CODE = 20
                 const val RUNTIME_VERSION = 1
                 const val CATALOG_URL = "https://github.com/Bmak7/AnaShot-Providers/releases/latest/download/providers.json"
                 const val APP_UPDATE_URL = "https://github.com/Bmak7/AnaShot/releases/download/desktop-channel/desktop-update.json"
@@ -93,7 +93,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Msi)
             packageName = "AnaShot"
-            packageVersion = "0.6.15"
+            packageVersion = "0.6.16"
             description = "AnaShot Live Football & TV Channels"
             vendor = "AnaShot"
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))

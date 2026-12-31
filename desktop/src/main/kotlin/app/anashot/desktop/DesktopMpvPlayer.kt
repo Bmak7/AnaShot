@@ -116,6 +116,7 @@ internal data class DesktopPlayerState(
     val videoFps: Int = 0,
     val hwdecActive: String? = null,
     val positionSec: Double = 0.0,
+    val durationSec: Double = 0.0,
     val cacheStartSec: Double = 0.0,
     val cacheEndSec: Double = 0.0,
     val bufferAheadSec: Double = 0.0,
@@ -396,7 +397,9 @@ internal class DesktopMpvPlayer(
         val ptr = handle ?: return
         if (!fileLoaded) return
         val cur = _state.value
-        val target = (cur.positionSec + deltaSec).coerceIn(cur.cacheStartSec, cur.cacheEndSec.coerceAtLeast(cur.positionSec))
+        val lower = if (cur.durationSec > 0.0) 0.0 else cur.cacheStartSec
+        val upper = maxOf(cur.durationSec, cur.cacheEndSec, cur.positionSec)
+        val target = (cur.positionSec + deltaSec).coerceIn(lower, upper)
         lib.mpv_command(ptr, arrayOf("seek", String.format(Locale.ROOT, "%.2f", target), "absolute", null))
         _state.update { it.copy(positionSec = target) }
     }
@@ -407,7 +410,9 @@ internal class DesktopMpvPlayer(
         val ptr = handle ?: return
         if (!fileLoaded) return
         val cur = _state.value
-        val clamped = targetSec.coerceIn(cur.cacheStartSec, cur.cacheEndSec.coerceAtLeast(cur.cacheStartSec))
+        val lower = if (cur.durationSec > 0.0) 0.0 else cur.cacheStartSec
+        val upper = maxOf(cur.durationSec, cur.cacheEndSec, lower)
+        val clamped = targetSec.coerceIn(lower, upper)
         lib.mpv_command(ptr, arrayOf("seek", String.format(Locale.ROOT, "%.2f", clamped), "absolute", null))
         _state.update { it.copy(positionSec = clamped) }
     }
@@ -463,6 +468,7 @@ internal class DesktopMpvPlayer(
                 videoFps = 0,
                 hwdecActive = null,
                 positionSec = 0.0,
+                durationSec = 0.0,
                 cacheStartSec = 0.0,
                 cacheEndSec = 0.0,
                 bufferAheadSec = 0.0,
@@ -505,6 +511,7 @@ internal class DesktopMpvPlayer(
         }
 
         val pos = if (fileLoaded) getStringProp(lib, ptr, "time-pos")?.toDoubleOrNull() else null
+        val totalDur = if (fileLoaded) getStringProp(lib, ptr, "duration")?.toDoubleOrNull()?.takeIf { it > 0.0 } else null
         val cacheEnd = if (fileLoaded) getStringProp(lib, ptr, "demuxer-cache-time")?.toDoubleOrNull() else null
         val cacheDur = if (fileLoaded) getStringProp(lib, ptr, "demuxer-cache-duration")?.toDoubleOrNull() else null
         val paused = getStringProp(lib, ptr, "pause") == "yes"
@@ -546,6 +553,7 @@ internal class DesktopMpvPlayer(
                 videoFps = fps?.takeIf { it > 0 } ?: cur.videoFps,
                 hwdecActive = hwdec ?: cur.hwdecActive,
                 positionSec = nextPos,
+                durationSec = totalDur ?: cur.durationSec,
                 cacheStartSec = nextCacheStart,
                 cacheEndSec = nextCacheEnd,
                 bufferAheadSec = ahead

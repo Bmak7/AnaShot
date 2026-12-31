@@ -40,6 +40,8 @@ import androidx.compose.ui.unit.dp
 import app.anashot.api.ChannelProvider
 import java.util.Locale
 
+internal const val DRAMA_LIVE = "dramalive"
+
 internal fun providerDisplayOrder(id: String): Int = when (id) {
     "yacine" -> 0
     "oscar" -> 1
@@ -93,6 +95,8 @@ internal fun Channels(
         else -> selectedFilter
     }
 
+    val drama = sources.firstOrNull { it.entry.id == DRAMA_LIVE }
+    val dramaSelected = effectiveFilter == ChannelFilter.Provider(DRAMA_LIVE)
     val allStations = remember(channelResults, sources) {
         sources.flatMap { channelResults[it.entry.id].orEmpty() }
     }
@@ -170,7 +174,7 @@ internal fun Channels(
     }
 
     val failedSources = remember(channelResults, sources) {
-        sources.filter { channelResults.containsKey(it.entry.id) && channelResults[it.entry.id] == null }
+        sources.filter { it.entry.id != DRAMA_LIVE && channelResults.containsKey(it.entry.id) && channelResults[it.entry.id] == null }
             .map { it.entry.name }
     }
 
@@ -340,6 +344,14 @@ internal fun Channels(
             }
 
             when {
+                dramaSelected && drama != null && channelResults[DRAMA_LIVE].isNullOrEmpty() -> {
+                    DramaLivePanel(
+                        configured = (drama.provider as? app.anashot.api.ConfigurableFeed)?.configured == true,
+                        loading = DRAMA_LIVE !in channelResults,
+                        failed = DRAMA_LIVE in channelResults && channelResults[DRAMA_LIVE] == null,
+                        settings = settings, refresh = refresh, bottomPadding = bottomPadding
+                    )
+                }
                 channelsLoading && !hasAnyContent -> {
                     ChannelsShimmer(sidePad = sidePad, cardWidth = cardWidth)
                 }
@@ -988,6 +1000,53 @@ private fun ShimmerRail(sidePad: Dp, cardWidth: Dp) {
         ) {
             repeat(3) {
                 ShimmerBox(Modifier.size(width = cardWidth, height = 66.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DramaLivePanel(
+    configured: Boolean, loading: Boolean, failed: Boolean,
+    settings: () -> Unit, refresh: () -> Unit, bottomPadding: Dp
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val tv = LocalTv.current
+    val manager = context.packageManager
+    val pkg = "com.sneig.livedrama"
+    val intent = (if (tv) manager.getLeanbackLaunchIntentForPackage(pkg) else null)
+        ?: manager.getLaunchIntentForPackage(pkg)
+    var launchFailed by remember(intent?.component) { mutableStateOf(false) }
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 16.dp, bottom = bottomPadding + 16.dp)
+    ) {
+        item { Label("Drama Live", 20, White, FontWeight.Bold) }
+        item {
+            Label(
+                when {
+                    !configured -> tr("Add your FG code, FG link or HTTPS M3U link in Settings → Providers → Drama Live.",
+                        "أضف رمز FG أو رابطه أو رابط M3U من الإعدادات ← المصادر ← Drama Live.")
+                    loading -> tr("Loading playlist…", "جارٍ تحميل القائمة…")
+                    failed -> tr("The playlist service could not be loaded. Retry, use another M3U link, or open your saved playlist in Drama Live.",
+                        "تعذر تحميل خدمة القائمة. أعد المحاولة أو استخدم رابط M3U آخر أو افتح قائمتك المحفوظة في Drama Live.")
+                    else -> tr("This export contains no supported channels. Playlists that need a Drama Live session can be opened in the original app.",
+                        "لا يحتوي هذا التصدير على قنوات مدعومة. يمكن فتح القوائم التي تتطلب جلسة Drama Live في التطبيق الأصلي.")
+                }, 14, Muted, center = true, lines = 4
+            )
+        }
+        if (intent != null) item {
+            Action(tr("Open Drama Live", "فتح Drama Live"), primary = true) {
+                launchFailed = runCatching { context.startActivity(intent) }.isFailure
+            }
+        }
+        if (launchFailed) item { Label(tr("Could not open Drama Live", "تعذر فتح Drama Live"), 13, Coral) }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Action(tr("Settings", "الإعدادات"), primary = intent == null, onClick = settings)
+                if (configured && !loading) Action(tr("Retry", "إعادة المحاولة"), onClick = refresh)
             }
         }
     }

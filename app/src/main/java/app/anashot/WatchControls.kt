@@ -330,6 +330,7 @@ internal fun PlayerMenuPopover(
 internal fun PlaybackBar(
     player: Player,
     goLive: () -> Unit,
+    isLiveStream: Boolean = true,
     qualityLabel: String,
     hasMultipleQualities: Boolean,
     providerLabel: String,
@@ -338,6 +339,7 @@ internal fun PlaybackBar(
     openMenu: PlayerMenu?,
     onToggleMenu: (PlayerMenu) -> Unit,
     onOpenTracks: () -> Unit = {},
+    onOpenStats: (() -> Unit)? = null,
     onPip: (() -> Unit)?,
     resizeLabel: String,
     cycleResize: () -> Unit,
@@ -369,7 +371,12 @@ internal fun PlaybackBar(
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(if (tv) 28.dp else 30.dp)) {
                     if (lag > 1500 || !timeline.live || drag != null) {
-                        Label(if (timeline.live) "−" + elapsed(lag, ar) else elapsed(pos, ar), 12, White, FontWeight.Bold)
+                        val timeReadout = if (timeline.live) {
+                            "−" + elapsed(lag, ar)
+                        } else {
+                            "${elapsed(pos, ar)} / ${elapsed(timeline.edge, ar)}"
+                        }
+                        Label(timeReadout, 12, White, FontWeight.Bold)
                         Spacer(Modifier.width(10.dp))
                     }
                     if (tv) {
@@ -412,29 +419,53 @@ internal fun PlaybackBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Start group: LIVE / Go live + Quality + Source/Provider + Audio Tracks (when multi-track)
+            // Start group: LIVE / Replay + Quality + Source/Provider + Audio Tracks (when multi-track)
             Row(
                 Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val atLiveEdge = timeline.live && timeline.behind <= 1500
-                Row(
-                    Modifier
-                        .height(pillHeight)
-                        .border(1.dp, if (atLiveEdge || !timeline.enabled) Coral.copy(alpha = 0.35f) else Gold.copy(alpha = 0.4f), Pill)
-                        .action(Pill, glass, click = goLive)
-                        .padding(horizontal = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    PulsingDot(if (atLiveEdge || !timeline.enabled) Coral else Gold, 7.dp)
-                    Spacer(Modifier.width(6.dp))
-                    Label(
-                        if (atLiveEdge || !timeline.enabled) tr("LIVE", "مباشر") else tr("Go live", "العودة للمباشر"),
-                        12,
-                        White,
-                        FontWeight.Bold
-                    )
+                val isVod = !isLiveStream || (timeline.enabled && !timeline.live)
+                if (isVod) {
+                    Row(
+                        Modifier
+                            .height(pillHeight)
+                            .border(1.dp, Sky.copy(alpha = 0.42f), Pill)
+                            .action(Pill, glass, click = {
+                                player.seekTo(0L)
+                                player.play()
+                            })
+                            .padding(horizontal = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(Icons.Default.Replay, null, tint = Sky, modifier = Modifier.size(15.dp))
+                        Label(
+                            tr("REPLAY", "إعادة"),
+                            12,
+                            White,
+                            FontWeight.Bold
+                        )
+                    }
+                } else {
+                    val atLiveEdge = timeline.live && timeline.behind <= 1500
+                    Row(
+                        Modifier
+                            .height(pillHeight)
+                            .border(1.dp, if (atLiveEdge || !timeline.enabled) Coral.copy(alpha = 0.35f) else Gold.copy(alpha = 0.4f), Pill)
+                            .action(Pill, glass, click = goLive)
+                            .padding(horizontal = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PulsingDot(if (atLiveEdge || !timeline.enabled) Coral else Gold, 7.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Label(
+                            if (atLiveEdge || !timeline.enabled) tr("LIVE", "مباشر") else tr("Go live", "العودة للمباشر"),
+                            12,
+                            White,
+                            FontWeight.Bold
+                        )
+                    }
                 }
 
                 if (qualityLabel.isNotBlank()) {
@@ -499,6 +530,21 @@ internal fun PlaybackBar(
                     ) {
                         Icon(Icons.Default.Audiotrack, null, tint = Lime, modifier = Modifier.size(15.dp))
                         Label(tr("Audio", "الصوت"), 12, White, FontWeight.Bold)
+                    }
+                }
+
+                if (onOpenStats != null) {
+                    Row(
+                        Modifier
+                            .height(pillHeight)
+                            .border(1.dp, Lime.copy(alpha = 0.35f), Pill)
+                            .action(Pill, glass, click = onOpenStats)
+                            .padding(horizontal = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(Icons.Default.QueryStats, null, tint = Lime, modifier = Modifier.size(15.dp))
+                        Label(tr("Stats", "الإحصائيات"), 12, White, FontWeight.Bold)
                     }
                 }
             }

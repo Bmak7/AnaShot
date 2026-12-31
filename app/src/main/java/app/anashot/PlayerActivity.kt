@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -86,6 +87,7 @@ class PlayerActivity : ComponentActivity() {
     private var controls by mutableStateOf(true)
     private var openMenu by mutableStateOf<PlayerMenu?>(null)
     private var trackSettingsOpen by mutableStateOf(false)
+    private var matchCenterOpen by mutableStateOf(false)
     private var hasExtraTracks by mutableStateOf(false)
     private var interaction by mutableIntStateOf(0)
     private var wakingKey = 0
@@ -303,6 +305,7 @@ class PlayerActivity : ComponentActivity() {
         if (pip) {
             openMenu = null
             trackSettingsOpen = false
+            matchCenterOpen = false
         }
         interaction++
     }
@@ -311,6 +314,7 @@ class PlayerActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < 26) return
         openMenu = null
         trackSettingsOpen = false
+        matchCenterOpen = false
         val params = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
         enterPictureInPictureMode(params)
     }
@@ -332,7 +336,7 @@ class PlayerActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_MEDIA_REWIND -> { move(-10_000); return true }
                 KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { move(10_000); return true }
             }
-            if (!controls && !locked && !trackSettingsOpen) {
+            if (!controls && !locked && !trackSettingsOpen && !matchCenterOpen) {
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> { move(-10_000); return true }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> { move(10_000); return true }
@@ -356,9 +360,10 @@ class PlayerActivity : ComponentActivity() {
         val player = engine ?: return
         val recoveryFocus = remember { FocusRequester() }
 
-        BackHandler(trackSettingsOpen) { trackSettingsOpen = false; interaction++ }
-        BackHandler(!trackSettingsOpen && openMenu != null) { openMenu = null; interaction++ }
-        BackHandler(!trackSettingsOpen && openMenu == null && locked) { locked = false; controls = true; interaction++ }
+        BackHandler(matchCenterOpen) { matchCenterOpen = false; interaction++ }
+        BackHandler(!matchCenterOpen && trackSettingsOpen) { trackSettingsOpen = false; interaction++ }
+        BackHandler(!matchCenterOpen && !trackSettingsOpen && openMenu != null) { openMenu = null; interaction++ }
+        BackHandler(!matchCenterOpen && !trackSettingsOpen && openMenu == null && locked) { locked = false; controls = true; interaction++ }
 
         LaunchedEffect(switched, buffering, selectedStream) {
             if (switched && !buffering) {
@@ -366,8 +371,8 @@ class PlayerActivity : ComponentActivity() {
                 switched = false
             }
         }
-        LaunchedEffect(controls, playing, interaction, failed, openMenu, trackSettingsOpen, buffering, scrubbing, locked) {
-            if (controls && (playing || locked) && !failed && openMenu == null && !trackSettingsOpen && !buffering && !scrubbing) {
+        LaunchedEffect(controls, playing, interaction, failed, openMenu, trackSettingsOpen, matchCenterOpen, buffering, scrubbing, locked) {
+            if (controls && (playing || locked) && !failed && openMenu == null && !trackSettingsOpen && !matchCenterOpen && !buffering && !scrubbing) {
                 delay(if (locked) 2200 else 5000)
                 controls = false
             }
@@ -506,7 +511,7 @@ class PlayerActivity : ComponentActivity() {
                         }
 
                         if (game.live) {
-                            LiveTag(game.match.minute, true)
+                            LiveTag(game.match.minute, true, isBreak = game.match.status == app.anashot.api.Status.BREAK)
                         }
 
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -535,6 +540,22 @@ class PlayerActivity : ComponentActivity() {
                         }
 
                         PlayerStatusInfo()
+
+                        val isArchiveReplay = game.key.startsWith("footarchives:")
+                        if (!game.isChannel && !isArchiveReplay) {
+                            ControlButton(
+                                tr("Match Center", "مركز المباراة"),
+                                {
+                                    openMenu = null
+                                    trackSettingsOpen = false
+                                    matchCenterOpen = true
+                                    interaction++
+                                },
+                                size = 40.dp
+                            ) {
+                                Icon(Icons.Default.QueryStats, null, Modifier.size(18.dp), tint = Lime)
+                            }
+                        }
 
                         ControlButton(
                             tr("Playback & tracks", "إعدادات البث والمسارات"),
@@ -772,6 +793,7 @@ class PlayerActivity : ComponentActivity() {
                         PlaybackBar(
                             player = player,
                             goLive = ::goLive,
+                            isLiveStream = game.live || game.isChannel || game.match.status != app.anashot.api.Status.FINISHED,
                             qualityLabel = activeQualityLabel,
                             hasMultipleQualities = qualityOptions.size > 1,
                             providerLabel = activeProviderLabel,
@@ -787,6 +809,12 @@ class PlayerActivity : ComponentActivity() {
                                 trackSettingsOpen = true
                                 interaction++
                             },
+                            onOpenStats = if (!game.isChannel && !game.key.startsWith("footarchives:")) ({
+                                openMenu = null
+                                trackSettingsOpen = false
+                                matchCenterOpen = true
+                                interaction++
+                            }) else null,
                             onPip = if (pipSupported) ({
                                 openMenu = null
                                 minimize()
@@ -805,6 +833,17 @@ class PlayerActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
+
+            if (matchCenterOpen && !game.isChannel) {
+                MatchCenterSheet(
+                    game = game,
+                    inPlayerOverlay = true,
+                    onDismiss = {
+                        matchCenterOpen = false
+                        interaction++
+                    }
+                )
             }
 
             if (trackSettingsOpen) {

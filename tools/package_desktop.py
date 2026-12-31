@@ -8,17 +8,18 @@ import subprocess
 import time
 import zipfile
 
-VERSION_NAME = "0.6.15"
-VERSION_CODE = 19
+VERSION_NAME = "0.6.16"
+VERSION_CODE = 20
 RUNTIME_VERSION = 1
 TAG = f"v{VERSION_NAME}-desktop"
 NOTES_EN = (
-    "Adds <1 MB delta patching (PatchBootstrap): future app updates download only ~935 KB "
-    "instead of the 105 MB installer, with zero UAC prompt and instant restart while staying in your install folder."
+    "Adds Sofascore 4-tab Match Center (events, lineups, period stats, and league standings), "
+    "FootArchives full-match Replays tab with native libmpv HD MP4 playback & 360+ archived seasons, "
+    "and full-duration VOD timeline seeking."
 )
 NOTES_AR = (
-    "إضافة التحديث السريع بأقل من 1 ميجابايت: التحديثات القادمة ستحمّل ~935 كيلوبايت فقط "
-    "بدلاً من 105 ميجابايت مع إعادة تشغيل فورية وبدون نافذة التثبيت."
+    "إضافة مركز المباريات عبر Sofascore (الأحداث، التشكيلة، الإحصائيات والترتيب)، "
+    "وتبويب الأرشيف لإعادة المباريات الكاملة عبر FootArchives مع تشغيل MP4 المباشر عبر libmpv وأكثر من 360 موسماً وبطولة."
 )
 
 
@@ -47,12 +48,12 @@ def build_patch_zip(root: Path, out_zip: Path) -> tuple[str, int]:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sign-key", type=Path, required=True)
+    parser.add_argument("--reuse-base-exe", action="store_true",
+                        help="Reuse the verified base runtime EXE metadata from release/desktop-update.json for delta patch releases")
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parents[1]
     exe = root / f"desktop/build/compose/binaries/main/exe/AnaShot-{VERSION_NAME}.exe"
-    if not exe.is_file():
-        raise SystemExit(f"Missing installer: {exe}")
 
     out_dir = root / "build" / "releases" / TAG
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -61,16 +62,32 @@ def main():
     patch_zip = out_dir / patch_name
     patch_sha, patch_size = build_patch_zip(root, patch_zip)
 
-    data = exe.read_bytes()
-    sha = hashlib.sha256(data).hexdigest()
+    if exe.is_file():
+        data = exe.read_bytes()
+        sha = hashlib.sha256(data).hexdigest()
+        exe_size = len(data)
+        exe_url = f"https://github.com/Bmak7/AnaShot/releases/download/{TAG}/{exe.name}"
+        sums_text = f"{sha}  {exe.name}\n{patch_sha}  {patch_name}\n"
+    elif args.reuse_base_exe:
+        prev_env = json.loads((root / "release" / "desktop-update.json").read_text(encoding="utf-8"))
+        prev_payload = json.loads(base64.b64decode(prev_env["payload"]).decode("utf-8"))
+        if prev_payload.get("runtimeVersion", 1) != RUNTIME_VERSION:
+            raise SystemExit("Cannot reuse base EXE across different runtimeVersion!")
+        exe_url = prev_payload["exeUrl"]
+        sha = prev_payload["sha256"]
+        exe_size = int(prev_payload["sizeBytes"])
+        sums_text = f"{patch_sha}  {patch_name}\n"
+    else:
+        raise SystemExit(f"Missing installer: {exe}")
+
     payload_obj = {
         "schema": 1,
         "versionCode": VERSION_CODE,
         "versionName": VERSION_NAME,
         "runtimeVersion": RUNTIME_VERSION,
-        "exeUrl": f"https://github.com/Bmak7/AnaShot/releases/download/{TAG}/{exe.name}",
+        "exeUrl": exe_url,
         "sha256": sha,
-        "sizeBytes": len(data),
+        "sizeBytes": exe_size,
         "patchUrl": f"https://github.com/Bmak7/AnaShot/releases/download/{TAG}/{patch_name}",
         "patchSha256": patch_sha,
         "patchSizeBytes": patch_size,
@@ -93,13 +110,10 @@ def main():
     }, indent=2).encode("utf-8")
 
     (out_dir / "desktop-update.json").write_bytes(envelope)
-    (out_dir / "SHA256SUMS").write_text(
-        f"{sha}  {exe.name}\n{patch_sha}  {patch_name}\n",
-        encoding="utf-8",
-    )
+    (out_dir / "SHA256SUMS").write_text(sums_text, encoding="utf-8")
     (root / "release" / "desktop-update.json").write_bytes(envelope)
 
-    print(f"Signed {TAG}: {exe.name} ({len(data)/1048576:.1f} MB) sha256={sha}")
+    print(f"Base EXE: {exe_url} ({exe_size/1048576:.1f} MB) sha256={sha}")
     print(f"Patch  {TAG}: {patch_name} ({patch_size/1024:.1f} KB) sha256={patch_sha}")
     print(f"Wrote {out_dir / 'desktop-update.json'} and release/desktop-update.json")
 

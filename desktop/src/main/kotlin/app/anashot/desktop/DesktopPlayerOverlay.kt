@@ -64,6 +64,15 @@ internal data class ActivePlaybackSession(
     val statusText: String? = null
 )
 
+private fun formatDurationDesktop(seconds: Double): String {
+    val total = seconds.toLong().coerceAtLeast(0L)
+    val h = total / 3600
+    val m = (total % 3600) / 60
+    val s = total % 60
+    return if (h > 0) String.format("%d:%02d:%02d", h, m, s)
+    else String.format("%d:%02d", m, s)
+}
+
 private enum class OpenPlayerSelector { NONE, PROVIDER, QUALITY }
 
 private sealed interface QualityChoice {
@@ -573,11 +582,16 @@ private fun FloatingBottomHudBar(
         ?: cleanStreamQuality(session.activeStream?.quality)
         ?: (if (playerState.videoHeight > 0) "${playerState.videoHeight}p" else if (arabic) "تلقائي" else "Auto")
 
-    val rangeStart = playerState.cacheStartSec
-    val rangeEnd = maxOf(playerState.cacheEndSec, rangeStart + 1.0)
+    val isVod = session.activeBroadcast.source.entry.id.startsWith(app.anashot.FOOTARCHIVES_PROVIDER_ID)
+    val rangeStart = if (isVod) 0.0 else playerState.cacheStartSec
+    val rangeEnd = if (isVod) {
+        maxOf(playerState.durationSec, playerState.cacheEndSec, rangeStart + 1.0)
+    } else {
+        maxOf(playerState.cacheEndSec, rangeStart + 1.0)
+    }
     val span = (rangeEnd - rangeStart).coerceAtLeast(1.0)
     val behindLiveSec = (playerState.cacheEndSec - playerState.positionSec).coerceAtLeast(0.0)
-    val isAtLiveEdge = behindLiveSec <= 4.5
+    val isAtLiveEdge = !isVod && behindLiveSec <= 4.5
     val playedFraction = ((playerState.positionSec - rangeStart) / span).toFloat().coerceIn(0f, 1f)
     val bufferedFraction = ((playerState.cacheEndSec - rangeStart) / span).toFloat().coerceIn(playedFraction, 1f)
 
@@ -699,31 +713,54 @@ private fun FloatingBottomHudBar(
                 )
             }
 
-            DesktopLabel("+${playerState.bufferAheadSec.toInt()}s buf", 11, Muted, FontWeight.Medium)
-
-            Surface(
-                shape = Pill,
-                color = if (isAtLiveEdge) Coral.copy(alpha = 0.28f) else White.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, if (isAtLiveEdge) Coral.copy(alpha = 0.6f) else White.copy(alpha = 0.25f)),
-                modifier = Modifier.clickable(enabled = !isAtLiveEdge) {
-                    onTouch()
-                    player.jumpToLive()
-                }
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    DesktopPulsingDot(if (isAtLiveEdge) Coral else Muted, 6.dp)
-                    val liveText = if (isAtLiveEdge) {
-                        if (arabic) "مباشر" else "LIVE"
-                    } else {
-                        val mins = (behindLiveSec.toInt()) / 60
-                        val secs = (behindLiveSec.toInt()) % 60
-                        String.format("-%d:%02d", mins, secs)
+            if (isVod) {
+                val curFmt = formatDurationDesktop(playerState.positionSec)
+                val totFmt = formatDurationDesktop(rangeEnd)
+                DesktopLabel("$curFmt / $totFmt", 11, White, FontWeight.SemiBold)
+                Surface(
+                    shape = Pill,
+                    color = Color(0xFF38BDF8).copy(alpha = 0.22f),
+                    border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.55f)),
+                    modifier = Modifier.clickable {
+                        onTouch()
+                        player.seekTo(0.0)
                     }
-                    DesktopLabel(liveText, 11, if (isAtLiveEdge) Coral else White, FontWeight.Bold)
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        DesktopLabel(if (arabic) "إعادة" else "REPLAY", 11, Color(0xFF38BDF8), FontWeight.Bold)
+                    }
+                }
+            } else {
+                DesktopLabel("+${playerState.bufferAheadSec.toInt()}s buf", 11, Muted, FontWeight.Medium)
+
+                Surface(
+                    shape = Pill,
+                    color = if (isAtLiveEdge) Coral.copy(alpha = 0.28f) else White.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, if (isAtLiveEdge) Coral.copy(alpha = 0.6f) else White.copy(alpha = 0.25f)),
+                    modifier = Modifier.clickable(enabled = !isAtLiveEdge) {
+                        onTouch()
+                        player.jumpToLive()
+                    }
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        DesktopPulsingDot(if (isAtLiveEdge) Coral else Muted, 6.dp)
+                        val liveText = if (isAtLiveEdge) {
+                            if (arabic) "مباشر" else "LIVE"
+                        } else {
+                            val mins = (behindLiveSec.toInt()) / 60
+                            val secs = (behindLiveSec.toInt()) % 60
+                            String.format("-%d:%02d", mins, secs)
+                        }
+                        DesktopLabel(liveText, 11, if (isAtLiveEdge) Coral else White, FontWeight.Bold)
+                    }
                 }
             }
         }

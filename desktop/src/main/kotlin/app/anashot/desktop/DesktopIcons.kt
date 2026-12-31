@@ -154,6 +154,18 @@ internal object DesktopIcons {
         }
     }
 
+    val Replays: ImageVector by lazy {
+        vec("Replays") {
+            path(stroke = SolidColor(Color.Black), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(4f, 6f); lineTo(20f, 6f); lineTo(20f, 18f); lineTo(4f, 18f); close()
+                moveTo(8f, 3.5f); lineTo(16f, 3.5f)
+            }
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(10f, 9.2f); lineTo(15.5f, 12f); lineTo(10f, 14.8f); close()
+            }
+        }
+    }
+
     val StarOutline: ImageVector by lazy {
         vec("StarOutline") {
             path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, strokeLineJoin = StrokeJoin.Round) {

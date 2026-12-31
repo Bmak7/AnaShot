@@ -4,7 +4,7 @@ import app.anashot.api.Match
 import app.anashot.api.Status
 import java.util.Locale
 
-enum class FeedFilter { ALL, CHANNELS, LIVE, UPCOMING }
+enum class FeedFilter { ALL, CHANNELS, LIVE, UPCOMING, REPLAYS }
 
 data class WebBroadcast(val providerName: String, val url: String)
 
@@ -50,7 +50,7 @@ data class Fixture(
 
 fun List<Fixture>.visible(filter: FeedFilter) = filter {
     when (filter) {
-        FeedFilter.CHANNELS -> false
+        FeedFilter.CHANNELS, FeedFilter.REPLAYS -> false
         FeedFilter.ALL -> it.live || it.match.status == Status.SCHEDULED
         FeedFilter.LIVE -> it.live
         FeedFilter.UPCOMING -> it.match.status == Status.SCHEDULED

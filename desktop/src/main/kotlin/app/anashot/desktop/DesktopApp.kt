@@ -41,7 +41,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-internal enum class DesktopTab { MATCHES, CHANNELS, SETTINGS }
+internal enum class DesktopTab { MATCHES, CHANNELS, REPLAYS, SETTINGS }
 
 internal fun providerSortRank(id: String): Int = when (id) {
     "yacine" -> 0
@@ -78,13 +78,17 @@ internal fun DesktopApp(
     var scheduleState by remember { mutableStateOf(ScheduleState()) }
     var stations by remember { mutableStateOf<List<Station>>(emptyList()) }
     var channelsLoading by remember { mutableStateOf(false) }
+    var sofaEvents by remember { mutableStateOf<List<SofascoreEvent>>(emptyList()) }
     var espnEvents by remember { mutableStateOf<List<EspnScoreboardEvent>>(emptyList()) }
     var matchFilter by remember { mutableStateOf(FeedFilter.ALL) }
     var channelFilter by remember { mutableStateOf<ChannelFilter>(ChannelFilter.BeinSports) }
     var searchQuery by remember { mutableStateOf("") }
+    var replayRefreshNonce by remember { mutableStateOf(0) }
     var checkingUpdates by remember { mutableStateOf(false) }
 
-    var espnDialogTarget by remember { mutableStateOf<Pair<Fixture, EspnScoreboardEvent?>?>(null) }
+    var matchCenterTarget by remember {
+        mutableStateOf<Triple<Fixture, SofascoreEvent?, EspnScoreboardEvent?>?>(null)
+    }
     var activePlayback by remember { mutableStateOf<ActivePlaybackSession?>(null) }
     var lastPlayed by remember { mutableStateOf<DesktopLastPlayed?>(null) }
     var activeQueue by remember { mutableStateOf<PlaybackQueue?>(null) }
@@ -103,7 +107,7 @@ internal fun DesktopApp(
     }
 
     val scheduleSources = remember(activeSources, settings.scheduleSource) {
-        if (settings.scheduleSource == "all") activeSources
+        if (settings.scheduleSource == "all" || settings.scheduleSource == SOFASCORE_SCHEDULE_ID) activeSources
         else activeSources.filter { it.entry.id == settings.scheduleSource }.ifEmpty { activeSources }
     }
 
@@ -158,7 +162,20 @@ internal fun DesktopApp(
             channelsLoading = false
         }
         scope.launch {
-            espnEvents = EspnClient.getTodayScoreboard(force = false)
+            val win = dayWindow(System.currentTimeMillis())
+            val freshSofa = SofascoreClient.getTodayEvents(window = win, force = false)
+            if (freshSofa.isNotEmpty()) {
+                sofaEvents = freshSofa
+                val chs = SofascoreClient.prefetchBroadcastChannels(freshSofa)
+                if (chs.isNotEmpty()) {
+                    sofaEvents = freshSofa.map { ev ->
+                        val ch = chs[ev.eventId]
+                        if (ch != null && ev.broadcastChannel == null) ev.copy(broadcastChannel = ch) else ev
+                    }
+                }
+            } else {
+                espnEvents = EspnClient.getTodayScoreboard(force = false)
+            }
         }
     }
 
@@ -227,12 +244,28 @@ internal fun DesktopApp(
         }
     }
 
-    LaunchedEffect(scheduleState.fixtures) {
+    LaunchedEffect(scheduleState.fixtures, sofaEvents.isNotEmpty()) {
         while (true) {
-            delay(90_000L)
-            val hasLive = scheduleState.fixtures.any { it.live }
+            delay(60_000L)
+            val hasLive = scheduleState.fixtures.any { it.live } || sofaEvents.any { it.live }
             if (hasLive && activePlayback == null) {
-                espnEvents = EspnClient.getTodayScoreboard(force = false)
+                val liveSofa = SofascoreClient.getLiveEvents(force = true)
+                if (liveSofa.isNotEmpty()) {
+                    val liveById = liveSofa.associateBy { it.eventId }
+                    val updated = sofaEvents.map { prev ->
+                        val fresh = liveById[prev.eventId] ?: return@map prev
+                        fresh.copy(
+                            venueName = fresh.venueName ?: prev.venueName,
+                            venueNameAr = fresh.venueNameAr ?: prev.venueNameAr,
+                            cityName = fresh.cityName ?: prev.cityName,
+                            broadcastChannel = fresh.broadcastChannel ?: prev.broadcastChannel
+                        )
+                    }
+                    val seen = updated.map { it.eventId }.toSet()
+                    sofaEvents = updated + liveSofa.filterNot { it.eventId in seen }
+                } else if (sofaEvents.isEmpty()) {
+                    espnEvents = EspnClient.getTodayScoreboard(force = false)
+                }
             }
         }
     }
@@ -312,21 +345,30 @@ internal fun DesktopApp(
         onPlaybackActiveChanged(false)
     }
 
-    // Enrich fixtures with stations & ESPN scores
-    val enrichedFixtures = remember(scheduleState.fixtures, stations, espnEvents) {
-        scheduleState.fixtures.map { fx ->
-            val withCh = if (stations.isNotEmpty()) enrichFixtureWithChannels(fx, stations) else fx
-            val matched = EspnMatchMatcher.matchFixture(withCh, espnEvents)
-            if (matched != null && (matched.live || matched.finished) && matched.homeScore != null && matched.awayScore != null) {
-                val updatedMatch = withCh.match.copy(
-                    home = withCh.match.home.copy(goals = matched.homeScore),
-                    away = withCh.match.away.copy(goals = matched.awayScore),
-                    minute = matched.minute ?: withCh.match.minute
-                )
-                withCh.copy(match = updatedMatch) to matched
+    // Enrich fixtures with Sofascore (scores, halftime, crests, bilingual names, broadcast TV) + stations + ESPN fallback
+    val enrichedFixtures = remember(scheduleState.fixtures, stations, sofaEvents, espnEvents, settings.scheduleSource) {
+        val nowMs = System.currentTimeMillis()
+        val providerEnriched = scheduleState.fixtures.map { fx ->
+            val sofa = SofascoreMatcher.matchFixture(fx, sofaEvents)
+            if (sofa != null) {
+                SofascoreMatcher.enrichFixtureWithSofascore(fx, sofa, nowMs)
             } else {
-                withCh to matched
+                val espn = EspnMatchMatcher.matchFixture(fx, espnEvents)
+                EspnMatchMatcher.enrichFixtureWithEspn(fx, espn)
             }
+        }
+        val selected = SofascoreMatcher.resolveScheduleWithSofascore(
+            enrichedProviderFixtures = providerEnriched,
+            sofascoreEvents = sofaEvents,
+            preferredSourceId = settings.scheduleSource,
+            window = dayWindow(nowMs),
+            nowMs = nowMs
+        ).fixtures
+        selected.map { fx ->
+            val withCh = if (stations.isNotEmpty()) enrichFixtureWithChannels(fx, stations) else fx
+            val sofa = SofascoreMatcher.matchFixture(withCh, sofaEvents)
+            val espn = if (sofa == null) EspnMatchMatcher.matchFixture(withCh, espnEvents) else null
+            Triple(withCh, sofa, espn)
         }
     }
 
@@ -364,6 +406,13 @@ internal fun DesktopApp(
                             onClick = { tab = DesktopTab.CHANNELS }
                         )
                         NavRailItem(
+                            icon = DesktopIcons.Replays,
+                            label = if (settings.arabic) "الأرشيف" else "Replays",
+                            badge = null,
+                            selected = tab == DesktopTab.REPLAYS,
+                            onClick = { tab = DesktopTab.REPLAYS }
+                        )
+                        NavRailItem(
                             icon = Icons.Rounded.Settings,
                             label = if (settings.arabic) "الإعدادات" else "Settings",
                             badge = if (appUpdateState is DesktopAppUpdateState.Available) "NEW" else null,
@@ -376,7 +425,10 @@ internal fun DesktopApp(
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = White.copy(alpha = 0.06f),
-                            modifier = Modifier.fillMaxWidth().clickable { loadFeeds() }
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                replayRefreshNonce++
+                                loadFeeds()
+                            }
                         ) {
                             Row(
                                 Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -404,7 +456,7 @@ internal fun DesktopApp(
                             filter = matchFilter,
                             search = searchQuery,
                             arabic = settings.arabic,
-                            loading = scheduleState.waiting && enrichedFixtures.isEmpty(),
+                            loading = scheduleState.waiting && enrichedFixtures.isEmpty() && sofaEvents.isEmpty(),
                             onFilterChange = { matchFilter = it },
                             onSearchChange = { searchQuery = it },
                             onResumeLast = { lp -> openBroadcasts(lp.title, lp.subtitle, lp.broadcasts, lp.preferred) },
@@ -417,7 +469,7 @@ internal fun DesktopApp(
                                     )
                                 }
                             },
-                            onStats = { fx, espn -> espnDialogTarget = fx to espn }
+                            onStats = { fx, sofa, espn -> matchCenterTarget = Triple(fx, sofa, espn) }
                         )
 
                         DesktopTab.CHANNELS -> DesktopChannelsView(
@@ -459,6 +511,22 @@ internal fun DesktopApp(
                             }
                         )
 
+                        DesktopTab.REPLAYS -> DesktopReplaysView(
+                            search = searchQuery,
+                            sofaEvents = sofaEvents,
+                            arabic = settings.arabic,
+                            refreshNonce = replayRefreshNonce,
+                            onSearchChange = { searchQuery = it },
+                            onPlayDirect = { title, subtitle, broadcasts, preferred ->
+                                openBroadcasts(
+                                    title = title,
+                                    subtitle = subtitle,
+                                    broadcasts = broadcasts,
+                                    preferred = preferred
+                                )
+                            }
+                        )
+
                         DesktopTab.SETTINGS -> DesktopSettingsView(
                             settings = settings,
                             report = report,
@@ -485,13 +553,20 @@ internal fun DesktopApp(
                 }
             }
 
-            // ESPN Stats Modal
-            espnDialogTarget?.let { (fx, espn) ->
+            // Sofascore Match Center Modal (with ESPN fallback)
+            matchCenterTarget?.let { (fx, sofa, espn) ->
                 DesktopEspnDialog(
                     fixture = fx,
+                    sofascoreEvent = sofa,
                     matchedEvent = espn,
                     arabic = settings.arabic,
-                    onDismiss = { espnDialogTarget = null }
+                    onFindReplay = {
+                        val candidateTeam = fx.homeArabic.takeIf { it.isNotBlank() } ?: fx.match.home.name
+                        searchQuery = FootArchivesParser.toFootArchivesSearchQuery(candidateTeam)
+                        matchCenterTarget = null
+                        tab = DesktopTab.REPLAYS
+                    },
+                    onDismiss = { matchCenterTarget = null }
                 )
             }
 
@@ -607,7 +682,7 @@ private fun SearchInput(value: String, placeholder: String, onValueChange: (Stri
 
 @Composable
 private fun DesktopMatchesView(
-    items: List<Pair<Fixture, EspnScoreboardEvent?>>,
+    items: List<Triple<Fixture, SofascoreEvent?, EspnScoreboardEvent?>>,
     lastPlayed: DesktopLastPlayed?,
     filter: FeedFilter,
     search: String,
@@ -617,12 +692,12 @@ private fun DesktopMatchesView(
     onSearchChange: (String) -> Unit,
     onResumeLast: (DesktopLastPlayed) -> Unit,
     onWatch: (Fixture) -> Unit,
-    onStats: (Fixture, EspnScoreboardEvent?) -> Unit
+    onStats: (Fixture, SofascoreEvent?, EspnScoreboardEvent?) -> Unit
 ) {
     val q = search.trim().lowercase()
     val filtered = remember(items, filter, q, arabic) {
         val visibleSet = items.map { it.first }.visible(filter).map { it.key }.toSet()
-        items.filter { (fx, _) ->
+        items.filter { (fx, _, _) ->
             fx.key in visibleSet && (q.isEmpty() ||
                 fx.home(arabic).lowercase().contains(q) ||
                 fx.away(arabic).lowercase().contains(q) ||
@@ -726,7 +801,7 @@ private fun DesktopMatchesView(
 
             if (q.isEmpty()) {
                 item(key = "hero_${hero.first.key}") {
-                    HeroMatchCard(hero.first, hero.second, arabic, onWatch, onStats)
+                    HeroMatchCard(hero.first, hero.second, hero.third, arabic, onWatch, onStats)
                 }
             }
 
@@ -740,8 +815,8 @@ private fun DesktopMatchesView(
                 }
                 items(leagueItems.chunked(2), key = { row -> row.joinToString("_") { it.first.key } }) { pair ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        pair.forEach { (fx, espn) ->
-                            MatchCardDesktop(fx, espn, arabic, onWatch, onStats, Modifier.weight(1f))
+                        pair.forEach { (fx, sofa, espn) ->
+                            MatchCardDesktop(fx, sofa, espn, arabic, onWatch, onStats, Modifier.weight(1f))
                         }
                         if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
@@ -770,10 +845,11 @@ private fun WebWatchButtons(fx: Fixture, arabic: Boolean) {
 @Composable
 private fun HeroMatchCard(
     fx: Fixture,
+    sofa: SofascoreEvent?,
     espn: EspnScoreboardEvent?,
     arabic: Boolean,
     onWatch: (Fixture) -> Unit,
-    onStats: (Fixture, EspnScoreboardEvent?) -> Unit
+    onStats: (Fixture, SofascoreEvent?, EspnScoreboardEvent?) -> Unit
 ) {
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     Box(
@@ -825,7 +901,7 @@ private fun HeroMatchCard(
                 Surface(
                     shape = Pill,
                     color = White.copy(alpha = 0.12f),
-                    modifier = Modifier.clickable { onStats(fx, espn) }
+                    modifier = Modifier.clickable { onStats(fx, sofa, espn) }
                 ) {
                     Row(
                         Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -861,10 +937,11 @@ private fun HeroMatchCard(
 @Composable
 private fun MatchCardDesktop(
     fx: Fixture,
+    sofa: SofascoreEvent?,
     espn: EspnScoreboardEvent?,
     arabic: Boolean,
     onWatch: (Fixture) -> Unit,
-    onStats: (Fixture, EspnScoreboardEvent?) -> Unit,
+    onStats: (Fixture, SofascoreEvent?, EspnScoreboardEvent?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
@@ -893,7 +970,7 @@ private fun MatchCardDesktop(
                             .size(28.dp)
                             .clip(CircleShape)
                             .background(White.copy(alpha = 0.08f))
-                            .clickable { onStats(fx, espn) },
+                            .clickable { onStats(fx, sofa, espn) },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(DesktopIcons.BarChart, contentDescription = "Stats", tint = Lime, modifier = Modifier.size(16.dp))
@@ -1277,6 +1354,9 @@ private fun DesktopSettingsView(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChipDesktop(if (ar) "الكل" else "All", settings.scheduleSource == "all") {
                         onScheduleSourceChange("all")
+                    }
+                    FilterChipDesktop("Sofascore", settings.scheduleSource == SOFASCORE_SCHEDULE_ID) {
+                        onScheduleSourceChange(SOFASCORE_SCHEDULE_ID)
                     }
                     report.installed.forEach { p ->
                         FilterChipDesktop(p.entry.name, settings.scheduleSource == p.entry.id) {

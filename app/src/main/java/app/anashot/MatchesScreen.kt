@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -98,7 +99,7 @@ internal fun MatchesScreen(
             val adapter = source.provider as? ConfigurableFeed ?: return@mapNotNull source
             val url = urls[source.entry.id].orEmpty()
             providerCall {
-                if (url.isBlank()) source.takeIf { adapter.configured }
+                if (url.isBlank()) source.takeIf { adapter.configured || it.entry.id == DRAMA_LIVE }
                 else source.copy(provider = adapter.withEndpoint(url).also { it.selfTest() })
             }
         }
@@ -108,8 +109,12 @@ internal fun MatchesScreen(
     val feedCache = remember(context) { LocalFeedCache(context.applicationContext.cacheDir) }
     var retry by remember { mutableIntStateOf(0) }
     var feed by remember(sources) { mutableStateOf(ScheduleState(waiting = sources.isNotEmpty())) }
+    var sofaEvents by remember { mutableStateOf<List<SofascoreEvent>>(emptyList()) }
+    var sofaLoading by remember { mutableStateOf(true) }
     var espnEvents by remember { mutableStateOf<List<EspnScoreboardEvent>>(emptyList()) }
-    var espnSheetTarget by remember { mutableStateOf<Pair<Fixture, EspnScoreboardEvent>?>(null) }
+    var matchCenterTarget by remember {
+        mutableStateOf<Triple<Fixture, SofascoreEvent?, EspnScoreboardEvent?>?>(null)
+    }
     var matchRefreshing by remember { mutableStateOf(false) }
 
     // Quiet auto-refresh when network reconnects or switches (e.g. WiFi <-> 4G)
@@ -169,9 +174,10 @@ internal fun MatchesScreen(
     val channelResults = remember(channelSources) { mutableStateMapOf<String, List<Station>?>() }
     var channelRefreshDone by remember(channelSources, retry) { mutableIntStateOf(0) }
     LaunchedEffect(channelSources, retry) {
+        channelResults.remove(DRAMA_LIVE)
         withContext(Dispatchers.IO) {
             channelSources.mapNotNull { source ->
-                if (channelResults.containsKey(source.entry.id)) return@mapNotNull null
+                if (source.entry.id == DRAMA_LIVE || channelResults.containsKey(source.entry.id)) return@mapNotNull null
                 val cached = feedCache.loadChannels(source.entry.id, source.entry.version) ?: return@mapNotNull null
                 if (cached.isEmpty()) return@mapNotNull null
                 source.entry.id to cached.map { Station(source, it, matchChannelKey(it.name)) }
@@ -188,14 +194,14 @@ internal fun MatchesScreen(
                         .take(2000)
                         .toList()
                 }
-                if (!freshChannels.isNullOrEmpty()) {
+                if (source.entry.id != DRAMA_LIVE && !freshChannels.isNullOrEmpty()) {
                     withContext(Dispatchers.IO) {
                         feedCache.saveChannels(source.entry.id, source.entry.version, freshChannels)
                     }
                 }
                 val fresh = freshChannels?.map { Station(source, it, matchChannelKey(it.name)) }
                 val existing = channelResults[source.entry.id]
-                if (!fresh.isNullOrEmpty() || existing.isNullOrEmpty()) {
+                if (source.entry.id == DRAMA_LIVE || !fresh.isNullOrEmpty() || existing.isNullOrEmpty()) {
                     channelResults[source.entry.id] = fresh
                 }
                 channelRefreshDone++
@@ -232,51 +238,125 @@ internal fun MatchesScreen(
         }
     }
 
-    val loading = (feed.waiting && feed.fixtures.isEmpty()) || (report.message.isEmpty() && busy)
-    val allFailed = sources.isNotEmpty() && feed.failures.size == sources.size
+    val loading = (scheduleSource == SOFASCORE_SCHEDULE_ID && sofaLoading && sofaEvents.isEmpty() && feed.fixtures.isEmpty()) ||
+        (scheduleSource != SOFASCORE_SCHEDULE_ID && ((feed.waiting && feed.fixtures.isEmpty()) || (report.message.isEmpty() && busy)))
+    val allFailed = sources.isNotEmpty() && feed.failures.size == sources.size && sofaEvents.isEmpty()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
+    val sofaByFixtureKey = remember(feed.fixtures, sofaEvents) {
+        if (sofaEvents.isEmpty()) emptyMap()
+        else feed.fixtures.mapNotNull { fx ->
+            SofascoreMatcher.matchFixture(fx, sofaEvents)?.let { fx.key to it }
+        }.toMap()
+    }
     val espnByFixtureKey = remember(feed.fixtures, espnEvents) {
         if (espnEvents.isEmpty()) emptyMap()
         else feed.fixtures.mapNotNull { fx ->
             EspnMatchMatcher.matchFixture(fx, espnEvents)?.let { fx.key to it }
         }.toMap()
     }
-    val enrichedFeedFixtures = remember(feed.fixtures, espnByFixtureKey) {
-        if (espnByFixtureKey.isEmpty()) feed.fixtures
-        else feed.fixtures.map { fx -> EspnMatchMatcher.enrichFixtureWithEspn(fx, espnByFixtureKey[fx.key]) }
+    val enrichedFeedFixtures = remember(feed.fixtures, sofaByFixtureKey, espnByFixtureKey, now) {
+        feed.fixtures.map { fx ->
+            val sofa = sofaByFixtureKey[fx.key]
+            if (sofa != null) {
+                SofascoreMatcher.enrichFixtureWithSofascore(fx, sofa, now)
+            } else {
+                EspnMatchMatcher.enrichFixtureWithEspn(fx, espnByFixtureKey[fx.key])
+            }
+        }
     }
 
-    val scheduleSelection = remember(enrichedFeedFixtures, scheduleSource) {
-        selectScheduleFixtures(enrichedFeedFixtures, scheduleSource)
+    val scheduleSelection = remember(enrichedFeedFixtures, sofaEvents, scheduleSource, now) {
+        SofascoreMatcher.resolveScheduleWithSofascore(
+            enrichedProviderFixtures = enrichedFeedFixtures,
+            sofascoreEvents = sofaEvents,
+            preferredSourceId = scheduleSource,
+            window = dayWindow(now),
+            nowMs = now
+        )
     }
     val schedule = scheduleSelection.fixtures
     val liveFixtures = remember(schedule) { schedule.filter { it.live } }
     val liveCount = liveFixtures.size
 
+    fun findSofaFor(fx: Fixture): SofascoreEvent? =
+        sofaByFixtureKey[fx.key] ?: SofascoreMatcher.matchFixture(fx, sofaEvents)
+
+    fun findEspnFor(fx: Fixture): EspnScoreboardEvent? =
+        espnByFixtureKey[fx.key] ?: EspnMatchMatcher.matchFixture(fx, espnEvents)
+
+    fun openMatchCenter(fx: Fixture) {
+        matchCenterTarget = Triple(fx, findSofaFor(fx), findEspnFor(fx))
+    }
+
+    fun hasMatchCenterFor(fx: Fixture): Boolean =
+        findSofaFor(fx) != null || findEspnFor(fx) != null
+
     val hasLiveOrImminent = remember(schedule, now) {
         schedule.any { fx ->
-            fx.live || (fx.match.kickoffUtc != null && fx.match.kickoffUtc!! - now in -5 * 60_000L..5 * 60_000L)
+            fx.live || (fx.match.kickoffUtc != null && fx.match.kickoffUtc!! - now in -5 * 60_000L..10 * 60_000L)
         }
     }
     LaunchedEffect(retry) {
-        val freshEspn = EspnClient.getTodayScoreboard(force = retry > 0)
-        if (freshEspn.isNotEmpty()) espnEvents = freshEspn
+        sofaLoading = true
+        val window = dayWindow(System.currentTimeMillis())
+        val freshSofa = SofascoreClient.getTodayEvents(window = window, force = retry > 0)
+        if (freshSofa.isNotEmpty()) {
+            sofaEvents = freshSofa
+            sofaLoading = false
+            val tvChannels = SofascoreClient.prefetchBroadcastChannels(freshSofa)
+            if (tvChannels.isNotEmpty()) {
+                sofaEvents = freshSofa.map { ev ->
+                    val ch = tvChannels[ev.eventId]
+                    if (ch != null && ev.broadcastChannel == null) ev.copy(broadcastChannel = ch) else ev
+                }
+            }
+        } else {
+            sofaLoading = false
+            val freshEspn = EspnClient.getTodayScoreboard(force = retry > 0)
+            if (freshEspn.isNotEmpty()) espnEvents = freshEspn
+        }
     }
-    LaunchedEffect(filter != FeedFilter.CHANNELS, hasLiveOrImminent) {
-        if (filter == FeedFilter.CHANNELS || !hasLiveOrImminent) return@LaunchedEffect
+    LaunchedEffect(filter != FeedFilter.CHANNELS && filter != FeedFilter.REPLAYS, hasLiveOrImminent) {
+        if (filter == FeedFilter.CHANNELS || filter == FeedFilter.REPLAYS || !hasLiveOrImminent) return@LaunchedEffect
         (context as MainActivity).lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                delay(90_000)
-                val freshEspn = EspnClient.getTodayScoreboard(force = false)
-                if (freshEspn.isNotEmpty()) espnEvents = freshEspn
+                delay(45_000)
+                val liveSofa = SofascoreClient.getLiveEvents(force = true)
+                if (liveSofa.isNotEmpty()) {
+                    val liveById = liveSofa.associateBy { it.eventId }
+                    val updated = sofaEvents.map { prev ->
+                        val fresh = liveById[prev.eventId] ?: return@map prev
+                        fresh.copy(
+                            venueName = fresh.venueName ?: prev.venueName,
+                            venueNameAr = fresh.venueNameAr ?: prev.venueNameAr,
+                            cityName = fresh.cityName ?: prev.cityName,
+                            broadcastChannel = fresh.broadcastChannel ?: prev.broadcastChannel
+                        )
+                    }
+                    val existingIds = updated.map { it.eventId }.toSet()
+                    sofaEvents = updated + liveSofa.filterNot { it.eventId in existingIds }
+                } else if (sofaEvents.isEmpty()) {
+                    val freshEspn = EspnClient.getTodayScoreboard(force = false)
+                    if (freshEspn.isNotEmpty()) espnEvents = freshEspn
+                }
             }
         }
     }
 
-    val baseGames = remember(filter, schedule, enrichedFeedFixtures, searchQuery, ar) {
+    val baseGames = remember(filter, schedule, enrichedFeedFixtures, sofaEvents, now, searchQuery, ar) {
         val q = normalizedToken(searchQuery)
-        val pool = if (q.isNotEmpty()) enrichedFeedFixtures.visible(filter) else schedule.visible(filter)
+        val pool = if (q.isNotEmpty()) {
+            SofascoreMatcher.resolveScheduleWithSofascore(
+                enrichedProviderFixtures = enrichedFeedFixtures,
+                sofascoreEvents = sofaEvents,
+                preferredSourceId = "all",
+                window = dayWindow(now),
+                nowMs = now
+            ).fixtures.visible(filter)
+        } else {
+            schedule.visible(filter)
+        }
         pool.filter { fx ->
             q.isEmpty() ||
                 normalizedToken(fx.home(ar)).contains(q) ||
@@ -309,7 +389,10 @@ internal fun MatchesScreen(
     }
 
     val lastPlayed = PlayerActivity.lastPlayed?.takeIf { lp ->
-        lp != dismissResume && active.any { it.entry.id == lp.providerId }
+        lp != dismissResume && (
+            lp.providerId.startsWith(FOOTARCHIVES_PROVIDER_ID) ||
+                active.any { it.entry.id == lp.providerId }
+            )
     }
     val contentBottomPadding = when {
         metrics.isTv -> 36.dp
@@ -322,7 +405,8 @@ internal fun MatchesScreen(
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
     val channelsFilterFocus = remember { FocusRequester() }
-    val channelsTabFocus = remember { FocusRequester() }
+    val replaysFilterFocus = remember { FocusRequester() }
+    val endTabFocus = remember { FocusRequester() }
     val searchFocus = remember { FocusRequester() }
     val refreshFocus = remember { FocusRequester() }
     val settingsFocus = remember { FocusRequester() }
@@ -355,6 +439,17 @@ internal fun MatchesScreen(
         }
     }
 
+    fun jumpToReplayFor(item: Fixture) {
+        selected = null
+        channelSheet = null
+        matchCenterTarget = null
+        selectedLeague = null
+        val candidateTeam = item.homeArabic.takeIf { it.isNotBlank() } ?: item.match.home.name
+        searchQuery = FootArchivesParser.toFootArchivesSearchQuery(candidateTeam)
+        searchOpen = searchQuery.isNotBlank()
+        filter = FeedFilter.REPLAYS
+    }
+
     LaunchedEffect(Unit) {
         while (true) {
             now = System.currentTimeMillis()
@@ -362,10 +457,18 @@ internal fun MatchesScreen(
         }
     }
     LaunchedEffect(loading, filter, available) {
-        if (!loading && tv && !settings && filter != FeedFilter.CHANNELS) runCatching { focus.requestFocus() }
+        if (tv && !settings) {
+            if (filter == FeedFilter.REPLAYS) {
+                runCatching { replaysFilterFocus.requestFocus() }
+            } else if (!loading && filter != FeedFilter.CHANNELS) {
+                runCatching { focus.requestFocus() }
+            }
+        }
     }
-    LaunchedEffect(feed.fixtures) {
-        if (!loading && feed.fixtures.none { it.key == selected }) selected = null
+    LaunchedEffect(schedule, enrichedFeedFixtures) {
+        if (!loading && schedule.none { it.key == selected } && enrichedFeedFixtures.none { it.key == selected }) {
+            selected = null
+        }
     }
     BackHandler(searchOpen && !settings && selected == null && channelSheet == null) {
         searchOpen = false
@@ -435,7 +538,8 @@ internal fun MatchesScreen(
                         sidePad = sidePad,
                         contentFocus = focus,
                         channelsFilterFocus = channelsFilterFocus,
-                        channelsTabFocus = channelsTabFocus,
+                        replaysFilterFocus = replaysFilterFocus,
+                        endTabFocus = endTabFocus,
                         searchFocus = searchFocus,
                         refreshFocus = refreshFocus,
                         settingsFocus = settingsFocus,
@@ -459,7 +563,11 @@ internal fun MatchesScreen(
                         liveCount = liveCount,
                         now = now,
                         ar = ar,
-                        activeProviderLabel = active.firstOrNull { it.entry.id == scheduleSelection.activeProviderId }?.entry?.name,
+                        activeProviderLabel = when (scheduleSelection.activeProviderId) {
+                            SOFASCORE_SCHEDULE_ID -> "Sofascore"
+                            "all" -> tr("All", "الكل")
+                            else -> active.firstOrNull { it.entry.id == scheduleSelection.activeProviderId }?.entry?.name
+                        },
                         searchOpen = searchOpen,
                         searchQuery = searchQuery,
                         sidePad = sidePad,
@@ -497,6 +605,7 @@ internal fun MatchesScreen(
                     SearchFieldBar(
                         query = searchQuery,
                         onQueryChange = { searchQuery = it },
+                        isReplays = filter == FeedFilter.REPLAYS,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = sidePad, vertical = 6.dp)
                     )
                 }
@@ -529,6 +638,15 @@ internal fun MatchesScreen(
                             refresh = { retry++; onRefresh() },
                             play = { fixture, chosenBroadcast -> watch(fixture, chosenBroadcast) },
                             pickSource = { fixture -> channelSheet = fixture }
+                        )
+                    } else if (filter == FeedFilter.REPLAYS) {
+                        ReplaysScreen(
+                            searchQuery = searchQuery,
+                            sofaEvents = sofaEvents,
+                            filterFocus = replaysFilterFocus,
+                            bottomPadding = contentBottomPadding,
+                            refreshNonce = retry,
+                            onPlayDirect = { fixture, chosenBroadcast -> watch(fixture, chosenBroadcast) }
                         )
                     } else {
                         val matchesContent: @Composable () -> Unit = {
@@ -631,7 +749,7 @@ internal fun MatchesScreen(
                                             val featured = remember(games.first(), allStations) {
                                                 enrichFixtureWithChannels(games.first(), allStations)
                                             }
-                                            val featuredEspn = espnByFixtureKey[featured.key]?.takeIf { it.live || it.finished }
+                                            val featuredHasCenter = hasMatchCenterFor(featured)
                                             val spotlightCount = if (metrics.useSplitHeroStage && games.size >= 3) 2 else 0
                                             val spotlightGames = remember(games, spotlightCount, allStations) {
                                                 if (spotlightCount == 0) emptyList()
@@ -652,7 +770,7 @@ internal fun MatchesScreen(
                                                             modifier = Modifier.fillMaxSize(),
                                                             watch = { openMatch(featured) },
                                                             details = { openMatch(featured) },
-                                                            onStats = featuredEspn?.let { ev -> { espnSheetTarget = featured to ev } }
+                                                            onStats = if (featuredHasCenter) ({ openMatchCenter(featured) }) else null
                                                         )
                                                     }
                                                     Column(
@@ -674,12 +792,12 @@ internal fun MatchesScreen(
                                                             )
                                                         }
                                                         spotlightGames.forEach { spot ->
-                                                            val spotEspn = espnByFixtureKey[spot.key]?.takeIf { it.live || it.finished }
+                                                            val spotHasCenter = hasMatchCenterFor(spot)
                                                             GridMatchCard(
                                                                 game = spot,
                                                                 now = now,
                                                                 modifier = Modifier.fillMaxWidth().weight(1f),
-                                                                onStats = spotEspn?.let { ev -> { espnSheetTarget = spot to ev } },
+                                                                onStats = if (spotHasCenter) ({ openMatchCenter(spot) }) else null,
                                                                 onClick = { openMatch(spot) }
                                                             )
                                                         }
@@ -702,7 +820,7 @@ internal fun MatchesScreen(
                                                         focus = focus,
                                                         watch = { openMatch(featured) },
                                                         details = { openMatch(featured) },
-                                                        onStats = featuredEspn?.let { ev -> { espnSheetTarget = featured to ev } }
+                                                        onStats = if (featuredHasCenter) ({ openMatchCenter(featured) }) else null
                                                     )
                                                 }
                                             }
@@ -725,10 +843,10 @@ internal fun MatchesScreen(
                                                                 title = leagueTitle,
                                                                 matches = leagueMatches,
                                                                 allStations = allStations,
-                                                                espnByFixtureKey = espnByFixtureKey,
+                                                                hasMatchCenter = ::hasMatchCenterFor,
                                                                 now = now,
                                                                 onSelect = { openMatch(it) },
-                                                                onStats = { fx, ev -> espnSheetTarget = fx to ev }
+                                                                onStats = { fx -> openMatchCenter(fx) }
                                                             )
                                                         } else {
                                                             LeagueGridSection(
@@ -737,10 +855,10 @@ internal fun MatchesScreen(
                                                                 columns = cols,
                                                                 tv = tv,
                                                                 allStations = allStations,
-                                                                espnByFixtureKey = espnByFixtureKey,
+                                                                hasMatchCenter = ::hasMatchCenterFor,
                                                                 now = now,
                                                                 onSelect = { openMatch(it) },
-                                                                onStats = { fx, ev -> espnSheetTarget = fx to ev }
+                                                                onStats = { fx -> openMatchCenter(fx) }
                                                             )
                                                         }
                                                     }
@@ -803,10 +921,12 @@ internal fun MatchesScreen(
                     )
                 }
                 FloatingGlassDock(
-                    onChannels = filter == FeedFilter.CHANNELS,
+                    filter = filter,
                     liveCount = liveCount,
-                    selectMatches = { if (filter == FeedFilter.CHANNELS) filter = FeedFilter.ALL },
-                    selectChannels = { filter = FeedFilter.CHANNELS }
+                    onSelectFilter = { next ->
+                        filter = next
+                        selectedLeague = null
+                    }
                 )
             }
         } else if (metrics.useNavigationRail && lastPlayed != null) {
@@ -831,7 +951,7 @@ internal fun MatchesScreen(
             }
         }
 
-        if (!settings && selected == null && channelSheet == null && espnSheetTarget == null) {
+        if (!settings && selected == null && channelSheet == null && matchCenterTarget == null) {
             UpdateGate(
                 appUpdateState, deferredUpdate, onStartAppUpdate, onCancelAppUpdate,
                 onOpenInstallPermission, onLater = { deferredUpdate = it }
@@ -882,21 +1002,21 @@ internal fun MatchesScreen(
             }
         }
 
-        enrichedFeedFixtures.firstOrNull { it.key == selected }?.let { rawGame ->
+        (schedule.firstOrNull { it.key == selected } ?: enrichedFeedFixtures.firstOrNull { it.key == selected })?.let { rawGame ->
             val game = remember(rawGame, allStations) { enrichFixtureWithChannels(rawGame, allStations) }
-            val matchedEspn = espnByFixtureKey[game.key]?.takeIf { it.live || it.finished }
+            val canShowCenter = hasMatchCenterFor(game)
             if (game.broadcasts.isNotEmpty()) {
                 BroadcastPanel(
                     game = game,
                     current = null,
                     dismiss = { selected = null },
                     channelsLoading = channelsLoading,
-                    onOpenStats = matchedEspn?.let { ev ->
+                    onOpenStats = if (canShowCenter) {
                         {
                             selected = null
-                            espnSheetTarget = game to ev
+                            openMatchCenter(game)
                         }
-                    }
+                    } else null
                 ) { chosen, _ ->
                     watch(game, source = chosen)
                 }
@@ -905,23 +1025,34 @@ internal fun MatchesScreen(
                     game = game,
                     now = now,
                     channelsLoading = channelsLoading,
+                    onOpenStats = if (canShowCenter) {
+                        {
+                            selected = null
+                            openMatchCenter(game)
+                        }
+                    } else null,
+                    onFindReplay = if (game.match.status == app.anashot.api.Status.FINISHED) {
+                        { jumpToReplayFor(game) }
+                    } else null,
                     onWatch = { chosen -> watch(game, chosen) },
                     onDismiss = { selected = null }
                 )
             }
         }
 
-        espnSheetTarget?.let { (targetGame, targetEspn) ->
-            EspnMatchSheet(
+        matchCenterTarget?.let { (targetGame, targetSofa, targetEspn) ->
+            MatchCenterSheet(
                 game = targetGame,
-                espnEvent = targetEspn,
+                sofascoreEvent = targetSofa,
+                espnFallback = targetEspn,
                 onWatch = if (targetGame.distinctProviderCount() > 0) {
                     {
-                        espnSheetTarget = null
+                        matchCenterTarget = null
                         openMatch(targetGame)
                     }
                 } else null,
-                onDismiss = { espnSheetTarget = null }
+                onFindReplay = { jumpToReplayFor(targetGame) },
+                onDismiss = { matchCenterTarget = null }
             )
         }
     }
@@ -1026,11 +1157,17 @@ private fun WideTopHeader(
 ) {
     val heading = when (filter) {
         FeedFilter.CHANNELS -> tr("Live Channels", "القنوات المباشرة")
+        FeedFilter.REPLAYS -> tr("Full Match Replays", "أرشيف المباريات الكاملة")
         FeedFilter.LIVE -> tr("Live Now", "مباريات مباشرة الآن")
         FeedFilter.UPCOMING -> tr("Upcoming Kickoffs", "المباريات القادمة")
         FeedFilter.ALL -> tr("Today's Matches", "مباريات اليوم")
     }
     val dateSub = remember(now, ar) { timeString(now, "EEEE, d MMM", ar) }
+    val badgeLabel = when (filter) {
+        FeedFilter.CHANNELS -> null
+        FeedFilter.REPLAYS -> "FootArchives"
+        else -> activeProviderLabel
+    }
 
     Row(
         Modifier
@@ -1045,7 +1182,7 @@ private fun WideTopHeader(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Label(heading, 22, White, FontWeight.Black)
-                if (liveCount > 0 && filter != FeedFilter.CHANNELS) {
+                if (liveCount > 0 && filter != FeedFilter.CHANNELS && filter != FeedFilter.REPLAYS) {
                     Surface(
                         shape = Pill,
                         color = Coral.copy(alpha = 0.14f),
@@ -1062,10 +1199,7 @@ private fun WideTopHeader(
                     }
                 }
             }
-            val meta = listOfNotNull(
-                dateSub,
-                activeProviderLabel?.takeIf { filter != FeedFilter.CHANNELS }
-            ).joinToString("  ·  ")
+            val meta = listOfNotNull(dateSub, badgeLabel).joinToString("  ·  ")
             Label(meta, 12, Muted)
         }
 
@@ -1073,6 +1207,7 @@ private fun WideTopHeader(
             SearchFieldBar(
                 query = searchQuery,
                 onQueryChange = onSearchChange,
+                isReplays = filter == FeedFilter.REPLAYS,
                 onClose = onToggleSearch,
                 modifier = Modifier.widthIn(min = 240.dp, max = 340.dp)
             )
@@ -1091,15 +1226,23 @@ private fun WideTopHeader(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Default.Search, null, tint = Muted, modifier = Modifier.size(17.dp))
-                    Label(tr("Search matches or TV…", "ابحث عن مباراة أو قناة…"), 12, Muted)
+                    Label(
+                        if (filter == FeedFilter.REPLAYS) {
+                            tr("Search archive teams or cups…", "ابحث في الأرشيف عن فريق أو بطولة…")
+                        } else {
+                            tr("Search matches or TV…", "ابحث عن مباراة أو قناة…")
+                        },
+                        12,
+                        Muted
+                    )
                 }
             }
         }
 
-        if (activeProviderLabel != null && filter != FeedFilter.CHANNELS) {
+        if (badgeLabel != null) {
             Box(Modifier.action(Pill, Color.Transparent, click = onOpenSettings)) {
                 SourceBadgePill(
-                    text = activeProviderLabel,
+                    text = badgeLabel,
                     highlighted = true
                 )
             }
@@ -1122,7 +1265,8 @@ private fun TvCommandTopBar(
     sidePad: Dp,
     contentFocus: FocusRequester,
     channelsFilterFocus: FocusRequester,
-    channelsTabFocus: FocusRequester,
+    replaysFilterFocus: FocusRequester,
+    endTabFocus: FocusRequester,
     searchFocus: FocusRequester,
     refreshFocus: FocusRequester,
     settingsFocus: FocusRequester,
@@ -1133,6 +1277,7 @@ private fun TvCommandTopBar(
 ) {
     val downTarget: FocusRequester? = when {
         filter == FeedFilter.CHANNELS -> channelsFilterFocus
+        filter == FeedFilter.REPLAYS -> replaysFilterFocus
         !loading && available -> contentFocus
         else -> null
     }
@@ -1158,21 +1303,29 @@ private fun TvCommandTopBar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val tabs = listOf(FeedFilter.ALL, FeedFilter.LIVE, FeedFilter.UPCOMING, FeedFilter.CHANNELS)
+                val tabs = listOf(
+                    FeedFilter.ALL,
+                    FeedFilter.LIVE,
+                    FeedFilter.UPCOMING,
+                    FeedFilter.CHANNELS,
+                    FeedFilter.REPLAYS
+                )
                 tabs.forEach { tab ->
                     val current = filter == tab
+                    val isLastTab = tab == FeedFilter.REPLAYS
                     val text = when (tab) {
                         FeedFilter.ALL -> tr("Matches", "المباريات")
                         FeedFilter.LIVE -> if (liveCount > 0) tr("Live ($liveCount)", "مباشر ($liveCount)") else tr("Live", "مباشر")
                         FeedFilter.UPCOMING -> tr("Upcoming", "القادمة")
                         FeedFilter.CHANNELS -> tr("Channels", "القنوات")
+                        FeedFilter.REPLAYS -> tr("Replays", "الأرشيف")
                     }
                     Row(
                         Modifier
-                            .then(if (tab == FeedFilter.CHANNELS) Modifier.focusRequester(channelsTabFocus) else Modifier)
+                            .then(if (isLastTab) Modifier.focusRequester(endTabFocus) else Modifier)
                             .semantics { this.selected = current }
                             .focusProperties {
-                                if (tab == FeedFilter.CHANNELS) end = searchFocus
+                                if (isLastTab) end = searchFocus
                                 if (downTarget != null) down = downTarget
                             }
                             .action(
@@ -1180,7 +1333,7 @@ private fun TvCommandTopBar(
                                 fill = if (current) Lime else Color.Transparent
                             ) { onSelectFilter(tab) }
                             .heightIn(min = 38.dp)
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                            .padding(horizontal = 15.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -1209,7 +1362,7 @@ private fun TvCommandTopBar(
             modifier = Modifier
                 .focusRequester(searchFocus)
                 .focusProperties {
-                    start = channelsTabFocus
+                    start = endTabFocus
                     end = refreshFocus
                     if (downTarget != null) down = downTarget
                 },
@@ -1322,6 +1475,13 @@ private fun AdaptiveNavigationRail(
                     selected = filter == FeedFilter.CHANNELS,
                     expanded = expanded,
                     onClick = { onSelectFilter(FeedFilter.CHANNELS) }
+                )
+                RailNavItem(
+                    icon = Icons.Default.VideoLibrary,
+                    label = tr("Replays", "الأرشيف"),
+                    selected = filter == FeedFilter.REPLAYS,
+                    expanded = expanded,
+                    onClick = { onSelectFilter(FeedFilter.REPLAYS) }
                 )
             }
 
@@ -1521,6 +1681,7 @@ private fun SearchFieldBar(
     query: String,
     onQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    isReplays: Boolean = false,
     onClose: (() -> Unit)? = null
 ) {
     OutlinedTextField(
@@ -1528,7 +1689,17 @@ private fun SearchFieldBar(
         onValueChange = onQueryChange,
         singleLine = true,
         modifier = modifier,
-        placeholder = { Label(tr("Search teams, leagues, or channels", "ابحث عن فريق أو دوري أو قناة"), 13, Muted) },
+        placeholder = {
+            Label(
+                if (isReplays) {
+                    tr("Search archive teams, World Cup, UCL…", "ابحث في الأرشيف عن فريق أو كأس العالم أو دوري أبطال…")
+                } else {
+                    tr("Search teams, leagues, or channels", "ابحث عن فريق أو دوري أو قناة")
+                },
+                13,
+                Muted
+            )
+        },
         leadingIcon = { Icon(Icons.Default.Search, null, tint = Lime, modifier = Modifier.size(19.dp)) },
         trailingIcon = if (query.isNotEmpty() || onClose != null) {
             {
@@ -1720,10 +1891,9 @@ private fun ContinueWatchingBar(
 
 @Composable
 private fun FloatingGlassDock(
-    onChannels: Boolean,
+    filter: FeedFilter,
     liveCount: Int,
-    selectMatches: () -> Unit,
-    selectChannels: () -> Unit
+    onSelectFilter: (FeedFilter) -> Unit
 ) {
     Surface(
         shape = Pill,
@@ -1733,21 +1903,27 @@ private fun FloatingGlassDock(
     ) {
         Row(
             Modifier.padding(5.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             DockItem(
                 icon = Icons.Default.SportsSoccer,
                 label = tr("Matches", "المباريات"),
                 badgeCount = liveCount,
-                selected = !onChannels,
-                onClick = selectMatches
+                selected = filter != FeedFilter.CHANNELS && filter != FeedFilter.REPLAYS,
+                onClick = { onSelectFilter(FeedFilter.ALL) }
             )
             DockItem(
                 icon = Icons.Default.LiveTv,
                 label = tr("Channels", "القنوات"),
-                selected = onChannels,
-                onClick = selectChannels
+                selected = filter == FeedFilter.CHANNELS,
+                onClick = { onSelectFilter(FeedFilter.CHANNELS) }
+            )
+            DockItem(
+                icon = Icons.Default.VideoLibrary,
+                label = tr("Replays", "الأرشيف"),
+                selected = filter == FeedFilter.REPLAYS,
+                onClick = { onSelectFilter(FeedFilter.REPLAYS) }
             )
         }
     }
@@ -1766,12 +1942,12 @@ private fun DockItem(
         Modifier
             .height(42.dp)
             .action(Pill, if (selected) Lime else Color.Transparent, click = onClick)
-            .padding(horizontal = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
+            .padding(horizontal = 15.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(17.dp))
-        Label(label, 13, tint, FontWeight.Bold)
+        Label(label, 12, tint, FontWeight.Bold)
         if (badgeCount > 0) {
             Box(
                 Modifier
@@ -1789,6 +1965,8 @@ private fun MatchDetailsSheet(
     game: Fixture,
     now: Long,
     channelsLoading: Boolean,
+    onOpenStats: (() -> Unit)? = null,
+    onFindReplay: (() -> Unit)? = null,
     onWatch: (Broadcast) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1815,7 +1993,7 @@ private fun MatchDetailsSheet(
                         Label(game.home(ar), 13, weight = FontWeight.Bold, center = true, lines = 2)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 8.dp)) {
-                        if (game.live) LiveTag(game.match.minute, true)
+                        if (game.live) LiveTag(game.match.minute, true, isBreak = game.match.status == app.anashot.api.Status.BREAK)
                         else Label(kickoff(game, now), 12, Lime, FontWeight.Bold, center = true)
                         Spacer(Modifier.height(5.dp))
                         Label(game.score(ar), 24, White, FontWeight.Black)
@@ -1827,6 +2005,25 @@ private fun MatchDetailsSheet(
                     }
                 }
             }
+        }
+        if (onOpenStats != null) {
+            Action(
+                text = tr("Match Center · Lineups & stats", "مركز المباراة · التشكيلة والإحصائيات"),
+                modifier = Modifier.fillMaxWidth().then(
+                    if (providerOptions.isEmpty() && game.webBroadcasts.isEmpty()) Modifier.focusRequester(focus) else Modifier
+                ),
+                primary = providerOptions.isEmpty() && game.webBroadcasts.isEmpty(),
+                icon = { Icon(Icons.Default.QueryStats, null, Modifier.size(18.dp), tint = it) },
+                onClick = onOpenStats
+            )
+        }
+        if (onFindReplay != null) {
+            Action(
+                text = tr("Find Full Match Replay", "البحث عن إعادة المباراة كاملة"),
+                modifier = Modifier.fillMaxWidth(),
+                icon = { Icon(Icons.Default.VideoLibrary, null, Modifier.size(18.dp), tint = it) },
+                onClick = onFindReplay
+            )
         }
         if (game.league(ar).isNotBlank() || !game.broadcastChannel.isNullOrBlank() || !game.commentary.isNullOrBlank()) {
             Surface(
@@ -1885,7 +2082,9 @@ private fun MatchDetailsSheet(
                 lines = 2
             )
             if (LocalTv.current) {
-                Action(tr("Close", "إغلاق"), Modifier.fillMaxWidth().focusRequester(focus), onClick = onDismiss)
+                if (onOpenStats == null) {
+                    Action(tr("Close", "إغلاق"), Modifier.fillMaxWidth().focusRequester(focus), onClick = onDismiss)
+                }
                 LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
             }
         }
@@ -1920,25 +2119,33 @@ private fun kickoff(game: Fixture, now: Long): String {
 }
 
 @Composable
-internal fun LiveTag(minute: Int?, large: Boolean = false) {
+internal fun LiveTag(minute: Int?, large: Boolean = false, isBreak: Boolean = false) {
     val ar = LocalArabic.current
+    val accent = if (isBreak) Gold else Coral
     Row(
         Modifier
             .then(
                 if (large) Modifier
-                    .background(Coral.copy(alpha = .16f), Pill)
-                    .border(1.dp, Coral.copy(alpha = 0.42f), Pill)
+                    .background(accent.copy(alpha = .16f), Pill)
+                    .border(1.dp, accent.copy(alpha = 0.42f), Pill)
                     .padding(horizontal = 11.dp, vertical = 4.dp)
                 else Modifier
             ),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        PulsingDot(Coral, 6.dp)
-        Spacer(Modifier.width(6.dp))
+        if (!isBreak) {
+            PulsingDot(Coral, 6.dp)
+            Spacer(Modifier.width(6.dp))
+        }
+        val text = if (isBreak) {
+            tr("HT", "استراحة")
+        } else {
+            tr("LIVE", "مباشر") + (minute?.let { "  " + String.format(if (ar) Locale("ar") else Locale.US, "%d′", it) } ?: "")
+        }
         Label(
-            tr("LIVE", "مباشر") + (minute?.let { "  " + String.format(if (ar) Locale("ar") else Locale.US, "%d′", it) } ?: ""),
+            text,
             if (large || LocalTv.current) 12 else 11,
-            Coral,
+            accent,
             FontWeight.Black
         )
     }
@@ -2059,7 +2266,7 @@ private fun Hero(
                     team(game.home(ar), game.homeLogo, game.homeMark, score.home.name)
                     Column(Modifier.weight(.90f), horizontalAlignment = Alignment.CenterHorizontally) {
                         if (game.live) {
-                            LiveTag(score.minute, true)
+                            LiveTag(score.minute, true, isBreak = score.status == app.anashot.api.Status.BREAK)
                             Spacer(Modifier.height(6.dp))
                             Label(game.score(ar), scoreSize, weight = FontWeight.Black, center = true)
                         } else {
@@ -2251,10 +2458,10 @@ private fun LeagueGridSection(
     columns: Int,
     tv: Boolean,
     allStations: List<Station>,
-    espnByFixtureKey: Map<String, EspnScoreboardEvent>,
+    hasMatchCenter: (Fixture) -> Boolean,
     now: Long,
     onSelect: (Fixture) -> Unit,
-    onStats: (Fixture, EspnScoreboardEvent) -> Unit
+    onStats: (Fixture) -> Unit
 ) {
     val firstLogo = remember(matches) { matches.firstNotNullOfOrNull { it.leagueLogo } }
     val hasLive = remember(matches) { matches.any { it.live } }
@@ -2277,12 +2484,12 @@ private fun LeagueGridSection(
                             val enriched = remember(rawGame, allStations) {
                                 enrichFixtureWithChannels(rawGame, allStations)
                             }
-                            val espnEvent = espnByFixtureKey[enriched.key]?.takeIf { it.live || it.finished }
+                            val canStats = hasMatchCenter(enriched)
                             if (tv) {
                                 TvMatchCard(
                                     game = enriched,
                                     modifier = Modifier.weight(1f),
-                                    onStats = espnEvent?.let { ev -> { onStats(enriched, ev) } },
+                                    onStats = if (canStats) ({ onStats(enriched) }) else null,
                                     onClick = { onSelect(enriched) }
                                 )
                             } else {
@@ -2290,7 +2497,7 @@ private fun LeagueGridSection(
                                     game = enriched,
                                     now = now,
                                     modifier = Modifier.weight(1f),
-                                    onStats = espnEvent?.let { ev -> { onStats(enriched, ev) } },
+                                    onStats = if (canStats) ({ onStats(enriched) }) else null,
                                     onClick = { onSelect(enriched) }
                                 )
                             }
@@ -2337,7 +2544,7 @@ private fun GridMatchCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 if (game.live) {
-                    LiveTag(score.minute)
+                    LiveTag(score.minute, isBreak = score.status == app.anashot.api.Status.BREAK)
                 } else {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -2452,10 +2659,10 @@ private fun LeagueFixtureGroup(
     title: String,
     matches: List<Fixture>,
     allStations: List<Station>,
-    espnByFixtureKey: Map<String, EspnScoreboardEvent>,
+    hasMatchCenter: (Fixture) -> Boolean,
     now: Long,
     onSelect: (Fixture) -> Unit,
-    onStats: (Fixture, EspnScoreboardEvent) -> Unit
+    onStats: (Fixture) -> Unit
 ) {
     val shape = RoundedCornerShape(18.dp)
     val firstLogo = remember(matches) { matches.firstNotNullOfOrNull { it.leagueLogo } }
@@ -2476,7 +2683,7 @@ private fun LeagueFixtureGroup(
                 matches.forEachIndexed { idx, rawGame ->
                     key(rawGame.key) {
                         val enriched = remember(rawGame, allStations) { enrichFixtureWithChannels(rawGame, allStations) }
-                        val espnEvent = espnByFixtureKey[enriched.key]?.takeIf { it.live || it.finished }
+                        val canStats = hasMatchCenter(enriched)
                         if (idx > 0) {
                             Box(
                                 Modifier
@@ -2488,7 +2695,7 @@ private fun LeagueFixtureGroup(
                         LeagueFixtureRow(
                             game = enriched,
                             now = now,
-                            onStats = espnEvent?.let { ev -> { onStats(enriched, ev) } },
+                            onStats = if (canStats) ({ onStats(enriched) }) else null,
                             onClick = { onSelect(enriched) }
                         )
                     }
@@ -2525,10 +2732,14 @@ private fun LeagueFixtureRow(
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             if (game.live) {
-                val minText = score.minute?.let { String.format(if (ar) Locale("ar") else Locale.US, "%d′", it) }
-                    ?: tr("LIVE", "مباشر")
-                Label(minText, 11, Coral, FontWeight.Black, center = true)
-                if (score.minute != null) Label(tr("LIVE", "مباشر"), 9, Coral.copy(alpha = 0.8f), FontWeight.Bold, center = true)
+                if (score.status == app.anashot.api.Status.BREAK) {
+                    Label(tr("HT", "استراحة"), 11, Gold, FontWeight.Black, center = true)
+                } else {
+                    val minText = score.minute?.let { String.format(if (ar) Locale("ar") else Locale.US, "%d′", it) }
+                        ?: tr("LIVE", "مباشر")
+                    Label(minText, 11, Coral, FontWeight.Black, center = true)
+                    if (score.minute != null) Label(tr("LIVE", "مباشر"), 9, Coral.copy(alpha = 0.8f), FontWeight.Bold, center = true)
+                }
             } else {
                 Label(
                     score.kickoffUtc?.let { timeString(it, "HH:mm", ar) } ?: tr("TBC", "—"),
@@ -2637,7 +2848,7 @@ private fun TvMatchCard(
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Label(game.league(ar).ifBlank { tr("Match", "مباراة") }, 12, Lime, FontWeight.Bold, modifier = Modifier.weight(1f))
-                    if (game.live) LiveTag(score.minute)
+                    if (game.live) LiveTag(score.minute, isBreak = score.status == app.anashot.api.Status.BREAK)
                     else Label(score.kickoffUtc?.let { timeString(it, "HH:mm", ar) } ?: tr("TBC", "—"), 12, White, FontWeight.Bold)
                 }
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
