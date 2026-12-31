@@ -44,7 +44,8 @@ data class ReplayMediaOption(
     val evidence: String = "iframe",
     val videoId: String? = null,
     val playerId: String? = null,
-    val playerUrl: String? = null
+    val playerUrl: String? = null,
+    val playbackHeaders: Map<String, String> = emptyMap()
 ) {
     val isDirect: Boolean get() = kind == ReplayMediaKind.DIRECT_MEDIA && format != null
 
@@ -56,6 +57,11 @@ data class ReplayMediaOption(
                 parsed.host.equals("s3.g.megas4.com", ignoreCase = true) &&
                 parsed.encodedPath.endsWith("_player.html", ignoreCase = true)
         }
+
+    val isDailymotionEmbed: Boolean
+        get() = kind == ReplayMediaKind.WEB_PLAYER &&
+            DailymotionExtractor.isDailymotionUrl(url) &&
+            (videoId?.isNotBlank() == true || DailymotionExtractor.extractVideoId(url) != null)
 
     val isExternalEmbed: Boolean
         get() = kind == ReplayMediaKind.WEB_PLAYER && !isHostedMegas4Player
@@ -118,7 +124,7 @@ data class ReplayPost(
         get() = media.any { it.isDirect }
 
     val hasResolvableHostedPlayer: Boolean
-        get() = media.any { it.isHostedMegas4Player }
+        get() = media.any { it.isHostedMegas4Player || it.isDailymotionEmbed }
 
     val hasNativeCapableMedia: Boolean
         get() = hasDirectMedia || hasResolvableHostedPlayer
@@ -197,27 +203,49 @@ fun ReplayPost.groupedPlayableMedia(): List<ReplayMediaGroup> {
 
     data class BucketKey(val order: Int, val part: ReplayPart?, val ar: String, val en: String)
 
+    // First assign parts to standalone embeds so extracted direct streams (carrying playerUrl) inherit the exact same half!
+    val inferredByEmbedUrl = HashMap<String, BucketKey>()
     val buckets = linkedMapOf<BucketKey, MutableList<ReplayMediaOption>>()
-    var unlabelledWebIndex = 0
+    var unlabelledIndex = 0
 
+    fun bucketForPart(part: ReplayPart?, fallbackIndex: Int): BucketKey = when (part) {
+        ReplayPart.FULL_MATCH -> BucketKey(0, ReplayPart.FULL_MATCH, "المباراة كاملة", "Full Match")
+        ReplayPart.FIRST_HALF -> BucketKey(1, ReplayPart.FIRST_HALF, "الشوط الأول", "1st Half")
+        ReplayPart.SECOND_HALF -> BucketKey(2, ReplayPart.SECOND_HALF, "الشوط الثاني", "2nd Half")
+        null -> {
+            if (usable.count { it.playerUrl == null } <= 1) {
+                BucketKey(0, ReplayPart.FULL_MATCH, "المباراة كاملة", "Full Match")
+            } else {
+                BucketKey(3 + fallbackIndex, null, "الجزء $fallbackIndex", "Part $fallbackIndex")
+            }
+        }
+    }
+
+    // Pass 1: primary items (embeds and inline direct links without playerUrl)
     for (opt in usable) {
+        if (opt.playerUrl != null) continue
         val inferredPart: ReplayPart? = when {
             opt.part != null -> opt.part
-            !hasExplicitFirst && hasExplicitSecond && unlabelledWebIndex == 0 -> ReplayPart.FIRST_HALF
+            !hasExplicitFirst && hasExplicitSecond && unlabelledIndex == 0 -> ReplayPart.FIRST_HALF
             else -> null
         }
-        if (opt.part == null) unlabelledWebIndex++
-        val key = when (inferredPart) {
-            ReplayPart.FULL_MATCH -> BucketKey(0, ReplayPart.FULL_MATCH, "المباراة كاملة", "Full Match")
-            ReplayPart.FIRST_HALF -> BucketKey(1, ReplayPart.FIRST_HALF, "الشوط الأول", "1st Half")
-            ReplayPart.SECOND_HALF -> BucketKey(2, ReplayPart.SECOND_HALF, "الشوط الثاني", "2nd Half")
-            null -> {
-                if (usable.size == 1) {
-                    BucketKey(0, ReplayPart.FULL_MATCH, "المباراة كاملة", "Full Match")
-                } else {
-                    BucketKey(3 + unlabelledWebIndex, null, "الجزء $unlabelledWebIndex", "Part $unlabelledWebIndex")
-                }
+        val idxForFallback = if (opt.part == null) ++unlabelledIndex else unlabelledIndex
+        val key = bucketForPart(inferredPart, idxForFallback)
+        inferredByEmbedUrl[opt.url] = key
+        buckets.getOrPut(key) { mutableListOf() }.add(opt)
+    }
+
+    // Pass 2: extracted direct streams (attach to their parent embed's exact half bucket!)
+    for (opt in usable) {
+        if (opt.playerUrl == null) continue
+        val key = inferredByEmbedUrl[opt.playerUrl] ?: run {
+            val inferredPart: ReplayPart? = when {
+                opt.part != null -> opt.part
+                !hasExplicitFirst && hasExplicitSecond && unlabelledIndex == 0 -> ReplayPart.FIRST_HALF
+                else -> null
             }
+            val idxForFallback = if (opt.part == null) ++unlabelledIndex else unlabelledIndex
+            bucketForPart(inferredPart, idxForFallback)
         }
         buckets.getOrPut(key) { mutableListOf() }.add(opt)
     }
@@ -303,16 +331,17 @@ object FootArchivesDirectPlayback {
         }
 
         val source = virtualSource(group.label(ar))
-        val headers = buildMap {
+        val defaultHeaders = buildMap {
             put("Referer", post.playerUrlFor(directs.first()) ?: post.pageUrl)
             put("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36")
         }
 
         val allStreams = directs.map { opt ->
+            val streamHeaders = if (opt.playbackHeaders.isNotEmpty()) opt.playbackHeaders else defaultHeaders
             Stream(
                 url = opt.url,
                 format = opt.format ?: Format.MP4,
-                headers = headers,
+                headers = streamHeaders,
                 quality = opt.quality
             )
         }
@@ -719,8 +748,8 @@ object FootArchivesParser {
                     val fmt = detectFormat(url)
                     if (tagName == "iframe" || fmt != null) {
                         val parsedUrl = url.toHttpUrlOrNull()
-                        val isDm = parsedUrl?.host?.equals("geo.dailymotion.com", ignoreCase = true) == true
-                        val videoId = if (isDm) parsedUrl?.queryParameter("video") else null
+                        val isDm = DailymotionExtractor.isDailymotionUrl(url)
+                        val videoId = if (isDm) DailymotionExtractor.extractVideoId(url) else null
                         val playerId = if (isDm) {
                             parsedUrl?.pathSegments?.lastOrNull()?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
                         } else null

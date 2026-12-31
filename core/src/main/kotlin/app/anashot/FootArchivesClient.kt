@@ -1,6 +1,9 @@
 package app.anashot
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -23,6 +26,7 @@ object FootArchivesClient {
     private const val MAX_METADATA_BYTES = 4 * 1024 * 1024
     private const val FEED_TTL_MS = 5 * 60_000L
     private const val PLAYER_HTML_TTL_MS = 30 * 60_000L
+    private const val DAILYMOTION_TTL_MS = 15 * 60_000L
     private const val BACKOFF_MS = 90_000L
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
@@ -101,39 +105,69 @@ object FootArchivesClient {
     }
 
     /**
-     * Resolves any hosted `https://s3.g.megas4.com/.../<match>_player.html` embeds on [post]
-     * into direct `.mp4` [ReplayMediaOption]s while preserving every original embed entry.
+     * Resolves hosted `https://s3.g.megas4.com/.../<match>_player.html` and Dailymotion embeds
+     * on [post] in parallel into direct `.mp4` / `.m3u8` [ReplayMediaOption]s while preserving
+     * every original embed entry as backup.
      */
     suspend fun resolvePlayablePost(post: ReplayPost, force: Boolean = false): ReplayPost {
-        val hostedEmbeds = post.media.filter { it.isHostedMegas4Player }
-        if (hostedEmbeds.isEmpty()) return post
+        val resolvableEmbeds = post.media.filter { it.isHostedMegas4Player || it.isDailymotionEmbed }
+        if (resolvableEmbeds.isEmpty()) return post
 
         val now = System.currentTimeMillis()
-        val additions = mutableListOf<ReplayMediaOption>()
+        val additions = coroutineScope {
+            resolvableEmbeds.map { embed ->
+                async(Dispatchers.IO) {
+                    val alreadyAttached = !force && post.media.any { it.isDirect && it.playerUrl == embed.url }
+                    if (alreadyAttached) return@async emptyList<ReplayMediaOption>()
 
-        for (embed in hostedEmbeds) {
-            val alreadyAttached = !force && post.media.any { it.isDirect && it.playerUrl == embed.url }
-            if (alreadyAttached) continue
+                    val ttl = if (embed.isDailymotionEmbed) DAILYMOTION_TTL_MS else PLAYER_HTML_TTL_MS
+                    val cached = if (!force) hostedPlayerCache[embed.url]?.takeIf {
+                        now - it.fetchedAtMs < ttl
+                    } else null
+                    if (cached != null) return@async cached.options
 
-            val cached = if (!force) hostedPlayerCache[embed.url]?.takeIf {
-                now - it.fetchedAtMs < PLAYER_HTML_TTL_MS
-            } else null
+                    val fetched = when {
+                        embed.isDailymotionEmbed -> fetchDailymotionDirectMedia(embed)
+                        now < hostedBackoffUntilMs.get() -> null
+                        else -> fetchHostedPlayerDirectMedia(embed)
+                    } ?: return@async emptyList<ReplayMediaOption>()
 
-            val resolvedDirects = if (cached != null) {
-                cached.options
-            } else {
-                if (now < hostedBackoffUntilMs.get()) break
-                val fetched = fetchHostedPlayerDirectMedia(embed) ?: continue
-                hostedPlayerCache[embed.url] = CachedMedia(fetched, System.currentTimeMillis())
-                fetched
-            }
-            additions.addAll(resolvedDirects)
+                    if (fetched.isNotEmpty()) {
+                        hostedPlayerCache[embed.url] = CachedMedia(fetched, System.currentTimeMillis())
+                    }
+                    fetched
+                }
+            }.awaitAll().flatten()
         }
 
         if (additions.isEmpty()) return post
         val merged = (post.media + additions).distinctBy { Triple(it.url, it.part, it.quality) }
         return post.copy(media = merged)
     }
+
+    private suspend fun fetchDailymotionDirectMedia(embed: ReplayMediaOption): List<ReplayMediaOption>? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                DailymotionExtractor.extract(
+                    embedUrl = embed.url,
+                    videoIdOverride = embed.videoId,
+                    client = client
+                ).map { extracted ->
+                    ReplayMediaOption(
+                        kind = ReplayMediaKind.DIRECT_MEDIA,
+                        url = extracted.url,
+                        format = extracted.format,
+                        part = embed.part,
+                        quality = extracted.quality,
+                        evidence = "dailymotion_metadata",
+                        videoId = embed.videoId ?: DailymotionExtractor.extractVideoId(embed.url),
+                        playerId = embed.playerId,
+                        playerUrl = embed.url,
+                        playbackHeaders = extracted.headers
+                    )
+                }
+            }.getOrNull()
+        }
 
     private suspend fun fetchFeedPage(url: String, force: Boolean): FootArchivesPage? {
         val now = System.currentTimeMillis()

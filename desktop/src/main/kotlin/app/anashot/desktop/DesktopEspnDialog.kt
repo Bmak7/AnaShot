@@ -381,7 +381,8 @@ private fun DesktopOverviewPane(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Rounded.Star, contentDescription = null, tint = Gold, modifier = Modifier.size(20.dp))
+                DesktopPlayerPortrait(potm.player.photoUrl, potm.player.name, 40.dp)
+                Icon(Icons.Rounded.Star, contentDescription = null, tint = Gold, modifier = Modifier.size(18.dp))
                 Column {
                     DesktopLabel(if (arabic) "رجل المباراة" else "Player of the Match", 11, Gold, FontWeight.Bold)
                     DesktopLabel(potm.player.displayName(arabic), 14, White, FontWeight.Bold)
@@ -583,11 +584,16 @@ private fun DesktopSquadColumn(
                             }
                         } else Modifier
                     )
-                    .padding(vertical = 2.dp),
+                    .padding(vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(lp.numberLabel, color = Dim, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(22.dp))
+                DesktopPlayerPortrait(
+                    imageUrl = lp.player.photoUrl,
+                    name = lp.player.name,
+                    diameter = 30.dp,
+                    badgeText = lp.numberLabel.takeIf { it != "—" }
+                )
                 Text(
                     lp.player.displayName(arabic) + (if (lp.captain) " (C)" else ""),
                     color = White,

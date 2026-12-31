@@ -13,8 +13,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 TOOLS = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0"
-VERSION_CODE = 23
-VERSION_NAME = "0.8.0"
+VERSION_CODE = 24
+VERSION_NAME = "0.8.1"
 TAG = f"{VERSION_NAME}-pilot"
 RELEASE_TAG = f"v{TAG}"
 NAME = "AnaShot-" + TAG
@@ -22,14 +22,13 @@ APK = BUILD / (NAME + ".apk")
 OUT = BUILD / "releases" / TAG
 CERT = "e049f05a3e8edb0769fa4b4ff4043b0b64197dd850f75d9e81259cbad3fcbbba"
 NOTES_EN = (
-    "Redesigned UI across Phone, Tablet & Android TV with Yesterday/Today/Tomorrow schedules and finished scores; "
-    "adds Sofascore Explore hub (bilingual search & full profiles for Clubs, Players with 6-axis attribute radar & career stats, "
-    "and Championships with standings, top players & historical champions); and eliminates Drama Live & search lag."
+    "Adds direct Dailymotion HLS (.m3u8) and MP4 video stream extraction for FootArchives Replays so matches play "
+    "natively in ExoPlayer without ads; fixes player portrait photos across Match Center 2D tactical pitch lineups, "
+    "Starting XI, substitutes, and missing players."
 )
 NOTES_AR = (
-    "تصميم جديد متكامل للهاتف والأجهزة اللوحية وAndroid TV مع تصفح مباريات أمس واليوم وغداً والنتائج النهائية، "
-    "وإضافة قسم استكشف عبر Sofascore (بحث شامل وملفات الأندية واللاعبين مع رادار القدرات وإحصائيات المسيرة والانتقالات، "
-    "والبطولات والترتيب والهدافين وسجل الأبطال)، وتسريع كامل لقنوات Drama Live والبحث بدون أي تهنيج."
+    "إضافة مستخرج روابط Dailymotion المباشرة (HLS m3u8 / MP4) في قسم الأرشيف (FootArchives) لتشغيل المباريات "
+    "مباشرة داخل مشغّل التطبيق بدون إعلانات، وإصلاح عرض صور اللاعبين في التشكيلة التكتيكية وقوائم الأساسيين والبدلاء والغيابات."
 )
 
 

@@ -821,7 +821,7 @@ private fun DesktopReplayPickerDialog(
                         ) {
                             CircularProgressIndicator(color = Lime, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                             DesktopLabel(
-                                if (arabic) "جارٍ استخراج روابط البث المباشر HD..." else "Extracting direct HD MP4 streams...",
+                                if (arabic) "جارٍ استخراج روابط الفيديو المباشرة..." else "Extracting direct HD video streams...",
                                 13,
                                 Lime,
                                 FontWeight.SemiBold

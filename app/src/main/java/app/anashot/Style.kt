@@ -576,6 +576,7 @@ internal fun PlayerPortrait(
                 .memoryCacheKey(it)
                 .diskCacheKey(it)
                 .addHeader("User-Agent", "okhttp/4.12.0")
+                .addHeader("Accept", "image/webp,image/png,image/*;q=0.8")
                 .allowHardware(true)
                 .crossfade(true)
                 .build()
@@ -606,6 +607,7 @@ internal fun PlayerPortrait(
                     model = request,
                     contentDescription = name,
                     contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
                     modifier = Modifier.fillMaxSize()
                 ) {
                     when (painter.state) {

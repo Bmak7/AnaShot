@@ -8,19 +8,17 @@ import subprocess
 import time
 import zipfile
 
-VERSION_NAME = "0.7.0"
-VERSION_CODE = 21
+VERSION_NAME = "0.7.1"
+VERSION_CODE = 22
 RUNTIME_VERSION = 1
 TAG = f"v{VERSION_NAME}-desktop"
 NOTES_EN = (
-    "Redesigned Stadium Broadcast UI with Yesterday/Today/Tomorrow match windows, Sofascore Explore hub "
-    "(search & inspect Clubs, Players with 6-axis attribute radar & career stats, and Championships with standings & past champions), "
-    "and zero-lag Drama Live multi-category channel browsing."
+    "Extracts direct Dailymotion HLS (.m3u8) and MP4 streams for FootArchives Replays to play directly in native libmpv; "
+    "adds player portrait photos to Match Center lineups and Player of the Match."
 )
 NOTES_AR = (
-    "تصميم جديد مع تصفح مباريات أمس واليوم وغداً، وإضافة قسم استكشف عبر Sofascore "
-    "(البحث عن الأندية واللاعبين مع رادار القدرات وإحصائيات المسيرة، والبطولات والترتيب وسجل الأبطال)، "
-    "وتصفح جميع فئات قنوات Drama Live والبحث بسرعة فائقة بدون تهنيج."
+    "استخراج روابط Dailymotion المباشرة (HLS m3u8 / MP4) في قسم الأرشيف (FootArchives) للتشغيل المباشر عبر libmpv، "
+    "وإصلاح وعرض صور اللاعبين في التشكيلة ورجل المباراة بمركز المباراة."
 )
 
 

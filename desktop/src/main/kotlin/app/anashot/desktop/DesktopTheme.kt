@@ -215,6 +215,7 @@ internal fun DesktopPlayerPortrait(
                     bitmap = img,
                     contentDescription = name,
                     contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {

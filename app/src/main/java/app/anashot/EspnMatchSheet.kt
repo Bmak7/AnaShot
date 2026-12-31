@@ -1258,12 +1258,25 @@ private fun LineupsTabContent(
             ) {
                 missingList.forEach { (mp, tName) ->
                     Row(
-                        Modifier.fillMaxWidth(),
+                        Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (onExplore != null && mp.player.id > 0L) {
+                                    Modifier.action(RoundedCornerShape(10.dp)) {
+                                        onExplore(ExploreDestination.Player(mp.player.id))
+                                    }.padding(2.dp)
+                                } else Modifier
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
-                        Box(Modifier.size(8.dp).background(Coral, CircleShape))
-                        Label(mp.player.displayName(ar), 12, White, FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        PlayerAvatar(mp.player, 32.dp, accent = Coral)
+                        Column(Modifier.weight(1f)) {
+                            Label(mp.player.displayName(ar), 12, White, FontWeight.SemiBold)
+                            mp.description?.takeIf { it.isNotBlank() }?.let { desc ->
+                                Label(desc, 10, Coral.copy(alpha = 0.85f))
+                            }
+                        }
                         Label(tName, 11, Muted)
                     }
                 }
@@ -1380,27 +1393,57 @@ private fun TacticalPitchCard(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Box(
-                                        Modifier
-                                            .size(30.dp)
-                                            .clip(CircleShape)
-                                            .background(kitColor.copy(alpha = 0.88f))
-                                            .border(1.5.dp, White.copy(alpha = 0.75f), CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Label(lp.numberLabel, 11, White, FontWeight.Black, center = true)
+                                val avatarSize = if (LocalTv.current) 42.dp else 38.dp
+                                val ringAccent = if (lp.captain) Gold else kitColor
+                                Box(Modifier.size(avatarSize + 6.dp), contentAlignment = Alignment.Center) {
+                                    PlayerAvatar(
+                                        player = lp.player,
+                                        size = avatarSize,
+                                        accent = ringAccent,
+                                        fallbackLabel = lp.numberLabel,
+                                        kitBackground = kitColor
+                                    )
+                                    // Crisp shirt number badge pill on bottom-start corner
+                                    if (lp.numberLabel != "—") {
+                                        Box(
+                                            Modifier
+                                                .align(Alignment.BottomStart)
+                                                .background(Navy.copy(alpha = 0.92f), Pill)
+                                                .border(1.dp, ringAccent.copy(alpha = 0.78f), Pill)
+                                                .padding(horizontal = 4.dp, vertical = 0.5.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Label(lp.numberLabel, 8, White, FontWeight.Black, center = true)
+                                        }
+                                    }
+                                    if (lp.captain) {
+                                        Box(
+                                            Modifier
+                                                .align(Alignment.TopStart)
+                                                .size(14.dp)
+                                                .background(Gold, CircleShape)
+                                                .border(1.dp, Navy, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Label("C", 8, Navy, FontWeight.Black, center = true)
+                                        }
                                     }
                                     if (lp.goals > 0) {
                                         Box(
                                             Modifier
                                                 .align(Alignment.TopEnd)
-                                                .offset(x = 4.dp, y = (-2).dp)
-                                                .size(13.dp)
-                                                .background(Lime, CircleShape),
+                                                .background(Lime, Pill)
+                                                .border(1.dp, Navy, Pill)
+                                                .padding(horizontal = 3.dp, vertical = 0.5.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Label("⚽", 8, Navy, FontWeight.Black, center = true)
+                                            Label(
+                                                if (lp.goals > 1) "⚽${lp.goals}" else "⚽",
+                                                8,
+                                                Navy,
+                                                FontWeight.Black,
+                                                center = true
+                                            )
                                         }
                                     }
                                 }
@@ -1473,17 +1516,28 @@ private fun SquadListCard(
                                 }
                             } else Modifier.focusable()
                         )
-                        .padding(vertical = 3.dp, horizontal = 4.dp),
+                        .padding(vertical = 4.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = White.copy(alpha = 0.07f),
-                        modifier = Modifier.size(26.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Label(lp.numberLabel, 11, Muted, FontWeight.Bold, center = true)
+                    Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
+                        PlayerAvatar(
+                            player = lp.player,
+                            size = 36.dp,
+                            accent = if (lp.captain) Gold else accent,
+                            fallbackLabel = lp.numberLabel
+                        )
+                        if (lp.numberLabel != "—") {
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .background(Navy, Pill)
+                                    .border(1.dp, accent.copy(alpha = 0.65f), Pill)
+                                    .padding(horizontal = 4.dp, vertical = 0.5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Label(lp.numberLabel, 8, White, FontWeight.Black, center = true)
+                            }
                         }
                     }
                     Column(Modifier.weight(1f)) {
@@ -1781,24 +1835,32 @@ private fun RatingPill(rating: Double?, large: Boolean = false) {
 }
 
 @Composable
-private fun PlayerAvatar(player: SofascorePlayerRef, size: Dp, accent: Color = Lime) {
+private fun PlayerAvatar(
+    player: SofascorePlayerRef,
+    size: Dp,
+    accent: Color = Lime,
+    fallbackLabel: String? = null,
+    kitBackground: Color? = null
+) {
     val url = player.photoUrl
-    val fallbackText = player.jerseyNumber?.takeIf { it.isNotBlank() }
+    val fallbackText = fallbackLabel?.takeIf { it.isNotBlank() && it != "—" }
+        ?: player.jerseyNumber?.takeIf { it.isNotBlank() }
         ?: player.name.trim().take(1).uppercase(Locale.ROOT)
     val context = LocalContext.current
+    val baseFill = kitBackground?.copy(alpha = 0.85f) ?: Color(0xFF1A2538)
 
     Box(
         Modifier
             .size(size)
             .clip(CircleShape)
-            .background(accent.copy(alpha = 0.12f))
-            .border(1.dp, accent.copy(alpha = 0.35f), CircleShape),
+            .background(baseFill)
+            .border(1.5.dp, accent.copy(alpha = 0.72f), CircleShape),
         contentAlignment = Alignment.Center
     ) {
         if (url == null) {
             androidx.compose.material3.Text(
                 fallbackText,
-                color = accent,
+                color = if (kitBackground != null) White else accent,
                 fontSize = (size.value * 0.34f).sp,
                 fontWeight = FontWeight.Black
             )
@@ -1806,7 +1868,11 @@ private fun PlayerAvatar(player: SofascorePlayerRef, size: Dp, accent: Color = L
             val req = remember(url) {
                 ImageRequest.Builder(context)
                     .data(url)
+                    .memoryCacheKey(url)
+                    .diskCacheKey(url)
                     .addHeader("User-Agent", "okhttp/4.12.0")
+                    .addHeader("Accept", "image/webp,image/png,image/*;q=0.8")
+                    .allowHardware(true)
                     .crossfade(true)
                     .build()
             }
@@ -1814,13 +1880,14 @@ private fun PlayerAvatar(player: SofascorePlayerRef, size: Dp, accent: Color = L
                 model = req,
                 contentDescription = player.name,
                 contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
                 modifier = Modifier.fillMaxSize()
             ) {
                 when (painter.state) {
                     is AsyncImagePainter.State.Success -> SubcomposeAsyncImageContent()
                     else -> androidx.compose.material3.Text(
                         fallbackText,
-                        color = accent,
+                        color = if (kitBackground != null) White else accent,
                         fontSize = (size.value * 0.34f).sp,
                         fontWeight = FontWeight.Black
                     )

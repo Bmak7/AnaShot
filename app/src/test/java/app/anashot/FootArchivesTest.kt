@@ -274,4 +274,95 @@ class FootArchivesTest {
         assertEquals(2, resolvedStreams.size)
         assertEquals("https://s3.g.megas4.com/b/match/first_720p.mp4", resolvedStreams.first().url)
     }
+
+    @Test
+    fun dailymotionExtractorParsesGeoPlayerIdsMetadataStreamsMasterHlsAndPlaybackHeaders() {
+        assertEquals("xca4hra", DailymotionExtractor.extractVideoId("https://geo.dailymotion.com/player/xaikw.html?video=xca4hra"))
+        assertEquals("x8abcde", DailymotionExtractor.extractVideoId("https://www.dailymotion.com/video/x8abcde"))
+        assertEquals("x9fghij", DailymotionExtractor.extractVideoId("https://www.dailymotion.com/embed/video/x9fghij?autoplay=1"))
+        assertEquals("x7klmno", DailymotionExtractor.extractVideoId("https://dai.ly/x7klmno"))
+
+        val metaJson = """
+            {
+              "qualities": {
+                "720": [{ "type": "video/mp4", "url": "https://vod.dmcdn.net/video_720p.mp4" }],
+                "auto": [{ "type": "application/x-mpegURL", "url": "https://cdndirector.dailymotion.com/cdn/manifest/video/xca4hra.m3u8?sec=abc" }]
+              },
+              "advertising": {
+                "ad_url": "https://dmxleo.dailymotion.com/cdn/manifest/video/xca4hra.m3u8?auth=xyz"
+              }
+            }
+        """.trimIndent()
+        val streams = DailymotionExtractor.parseMetadataStreams(metaJson)
+        assertEquals(2, streams.size)
+        assertEquals(Format.MP4, streams[0].format)
+        assertEquals("720p", streams[0].quality)
+        assertEquals(Format.HLS, streams[1].format)
+        assertEquals("https://www.dailymotion.com/", streams[1].headers["Referer"])
+
+        val validHls = """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=836280,RESOLUTION=848x480,NAME="480"
+            https://vod3.cf.dmcdn.net/480.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=1800000,RESOLUTION=1280x720,NAME="720"
+            https://vod3.cf.dmcdn.net/720.m3u8
+        """.trimIndent()
+        assertEquals(true to "720p", DailymotionExtractor.inspectMasterPlaylistQuality(validHls))
+
+        val vmapXml = """<?xml version="1.0" encoding="UTF-8"?><vmap:VMAP version="1.0"></vmap:VMAP>"""
+        assertEquals(false to null, DailymotionExtractor.inspectMasterPlaylistQuality(vmapXml))
+
+        // Extracted Dailymotion HLS streams inherit their parent embed's 1st/2nd half bucket and custom headers
+        val embed1 = ReplayMediaOption(
+            kind = ReplayMediaKind.WEB_PLAYER,
+            url = "https://geo.dailymotion.com/player/xaikw.html?video=xca4hra",
+            part = null,
+            videoId = "xca4hra"
+        )
+        val embed2 = ReplayMediaOption(
+            kind = ReplayMediaKind.WEB_PLAYER,
+            url = "https://geo.dailymotion.com/player/xaimg.html?video=xca4hre",
+            part = ReplayPart.SECOND_HALF,
+            videoId = "xca4hre"
+        )
+        val direct1 = ReplayMediaOption(
+            kind = ReplayMediaKind.DIRECT_MEDIA,
+            url = "https://cdndirector.dailymotion.com/cdn/manifest/video/xca4hra.m3u8?sec=1",
+            format = Format.HLS,
+            part = null,
+            quality = "720p",
+            playerUrl = embed1.url,
+            playbackHeaders = DailymotionExtractor.PLAYBACK_HEADERS
+        )
+        val direct2 = ReplayMediaOption(
+            kind = ReplayMediaKind.DIRECT_MEDIA,
+            url = "https://cdndirector.dailymotion.com/cdn/manifest/video/xca4hre.m3u8?sec=2",
+            format = Format.HLS,
+            part = ReplayPart.SECOND_HALF,
+            quality = "720p",
+            playerUrl = embed2.url,
+            playbackHeaders = DailymotionExtractor.PLAYBACK_HEADERS
+        )
+        val post = ReplayPost(
+            id = "999",
+            title = "مباراة الاتحاد و التعاون دوري روشن السعودي 2026/2027",
+            pageUrl = "https://www.footarchives.com/2026/12/test-dm.html",
+            media = listOf(embed1, embed2, direct1, direct2)
+        )
+        assertTrue(embed1.isDailymotionEmbed)
+        assertTrue(post.hasResolvableHostedPlayer)
+        val groups = post.groupedPlayableMedia()
+        assertEquals(2, groups.size)
+        assertEquals(ReplayPart.FIRST_HALF, groups[0].part)
+        assertEquals(1, groups[0].directOptions.size)
+        assertEquals(1, groups[0].webOptions.size)
+        assertEquals(ReplayPart.SECOND_HALF, groups[1].part)
+        assertEquals(1, groups[1].directOptions.size)
+
+        val built = FootArchivesDirectPlayback.buildPlayableFixture(post, groups[0], ar = true)
+        assertNotNull(built)
+        val resolved = built!!.second.source.provider.resolve(built.second.ref)
+        assertEquals(Format.HLS, resolved.first().format)
+        assertEquals("https://www.dailymotion.com/", resolved.first().headers["Referer"])
+    }
 }

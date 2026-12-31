@@ -803,7 +803,7 @@ private fun ReplayCompactCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SourceBadgePill(
-                    text = if (post.hasNativeCapableMedia) tr("Direct MP4", "مشغل مباشر")
+                    text = if (post.hasNativeCapableMedia) tr("Native Player", "مشغل مباشر")
                     else replayPartsSummary(post, ar),
                     highlighted = post.hasNativeCapableMedia,
                     accent = Sky
@@ -1088,7 +1088,7 @@ private fun ReplayOptionsSheet(
             ) {
                 CircularProgressIndicator(Modifier.size(16.dp), color = Lime, strokeWidth = 2.dp)
                 Label(
-                    tr("Extracting direct HD MP4 streams…", "جارٍ استخراج روابط البث المباشر HD…"),
+                    tr("Extracting direct HD video streams…", "جارٍ استخراج روابط الفيديو المباشرة…"),
                     12,
                     Lime,
                     FontWeight.SemiBold
