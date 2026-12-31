@@ -1,19 +1,27 @@
-# AnaShot 0.7.2 for Android
+# AnaShot 0.8.0 for Android
 
-Install **AnaShot-0.7.2-pilot.apk** on Android 7.0 or newer, including Android TV and Google TV. This build upgrades the existing pilot in place. Keep your previous installation to retain settings.
+Install **AnaShot-0.8.0-pilot.apk** on Android 7.0 or newer, including Android TV and Google TV. This build upgrades the existing pilot in place. Keep your previous installation to retain settings.
 
 ## What changed
 
-- **Sofascore Match Center & Schedule** — Live scores, halftime (`HT`) and penalties indicators, match timeline incidents, 2D tactical pitch formations with player ratings, period statistics (`All` / `1H` / `2H`), league standings, and MENA broadcast TV channels, plus a live in-player Match Center overlay (with automatic ESPN fallback). You can also select **Sofascore** in **Settings → Match schedule**.
-- **Full-Match Replays (`Replays` / `الأرشيف`)** — Dedicated FootArchives replay hub across Phone, Tablet, and Android TV (D-pad remote ready) covering 360+ current and historical tournaments (FIFA World Cup 1966–2022, UEFA Champions League 1991–2027, top European, Arab, and African competitions), bilingual English/Arabic search, native ExoPlayer HD MP4 playback with quality switching & VOD scrubbing, and an ad-guarded in-app embedded player with instant 1st/2nd half switching.
-- **Bundled Signed Catalog 17 (`Drama Live v3`)** — Ships out of the box with Drama Live v3 (native FG catalog & HLS playback), YacineTV, OS TV, GENRAL TV, and KoraPlus. Provider updates remain independent of APK updates.
+- **Unified Stadium Broadcast Redesign (Phone, Tablet & Android TV)** — Redesigned dark broadcast UI across `COMPACT`, `MEDIUM`, `EXPANDED`, and 10-foot `TV` D-pad layouts with **Yesterday · Today · Tomorrow** date switching, a **Finished (`FT`)** match filter showing final scores, and seamless navigation across **Matches**, **Channels**, **Explore**, and **Replays**.
+- **Sofascore Football Explore (`Explore` / `استكشف`)** — Universal bilingual (English & Arabic) search and curated discovery for **Clubs & National Teams**, **Players**, and **Championships**:
+  - **Player Profiles**: Portrait, jersey/position, market value, age/height/foot, custom 6-axis **Attribute Radar** (`Shooting`, `Dribbling`, `Passing`, `Intensity`, `Defending`, `Stamina`), season & career statistics, recent match ratings, and transfer history.
+  - **Club Profiles**: Stadium & capacity, coach, W/D/L form, active competitions, full squad grouped by position, upcoming & recent fixtures, league standings, and transfers.
+  - **Championships Hub**: Defending title holder & record winners, season switcher, full standings tables, top players (`Goals`, `Assists`, `Rating`, `G+A`), matches, and historical **Champions** timeline.
+  - **Interactive Match Center**: Tap any club crest, competition title, 2D tactical pitch player, lineup row, Player of the Match, or standings team inside Match Center to open its full profile.
+- **Zero-Lag Drama Live & Instant Search** — Off-main-thread `O(1)` station indexing, background channel aggregation with a dynamic **Category Sub-Ribbon** (surfacing all ~2,000+ Drama Live channels across sports, Arabic, movies, news, and entertainment categories), debounced search, virtualized `LazyColumn` feeds, and GPU hardware-accelerated channel logos eliminate UI freezes.
 
 ## التغييرات
 
-- **مركز المباريات وجدول Sofascore** — نتائج مباشرة وتنبيهات الاستراحة وركلات الترجيح، وأحداث المباراة، والتشكيلة التكتيكية ثنائية الأبعاد مع تقييمات اللاعبين، وإحصائيات الأشواط، وجدول الترتيب، والقنوات الناقلة، مع إمكانية فتح مركز المباراة مباشرة من داخل المشغّل واختيار **Sofascore** كمصدر لجدول المباريات من الإعدادات.
-- **أرشيف المباريات الكاملة (`الأرشيف` / `Replays`)** — قسم مخصّص لإعادة المباريات الكاملة عبر FootArchives متوافق مع الهاتف والأجهزة اللوحية وAndroid TV بأكثر من 360 بطولة وموسماً (كأس العالم 1966–2022، دوري أبطال أوروبا 1991–2027، والدوريات الأوروبية والعربية والأفريقية)، مع بحث ثنائي اللغة وتشغيل MP4 مباشر بجودات متعددة أو عبر المشغّل المدمج المحمي من النوافذ المنبثقة.
-- **حزمة الإضافات الموقّعة 17 (`Drama Live v3`)** — مدمجة مباشرة في التطبيق وتشمل Drama Live v3 وYacineTV وOS TV وGENRAL TV وKoraPlus.
+- **تصميم جديد متكامل للهاتف والأجهزة اللوحية وAndroid TV** — واجهة بث رياضية موحّدة متوافقة مع اللمس وجهاز التحكم عن بُعد (D-pad)، مع إمكانية التنقل بين مباريات **أمس واليوم وغداً** وعرض المباريات المنتهية والنتائج النهائية، وتنقل سلس بين **المباريات** و**القنوات** و**استكشف** و**الأرشيف**.
+- **قسم استكشف عالم الكرة عبر Sofascore (`استكشف` / `Explore`)** — بحث شامل بالعربية والإنجليزية وتصفح سريع للأندية والمنتخبات واللاعبين والبطولات:
+  - **ملف اللاعب**: الصورة، المركز والرقم، القيمة السوقية، العمر والطول والقدم المفضلة، **رادار القدرات السداسي**، إحصائيات المواسم والمسيرة، تقييمات آخر المباريات، وسجل الانتقالات.
+  - **ملف النادي**: الملعب وسعته، المدرب، سلسلة النتائج الأخيرة، البطولات المشارك بها، قائمة اللاعبين كاملة حسب المراكز، المباريات القادمة والسابقة، جدول الترتيب، والانتقالات.
+  - **مركز البطولات**: حامل اللقب والأكثر تتويجاً، اختيار المواسم، جداول الترتيب، أفضل اللاعبين (الهدافون، صناع اللعب، الأعلى تقييماً)، المباريات، و**سجل الأبطال التاريخيين**.
+  - **ربط تفاعلي مع مركز المباراة**: اضغط على أي نادٍ أو بطولة أو لاعب في التشكيلة التكتيكية لفتح ملفه الكامل فوراً.
+- **أداء فائق بدون تهنيج في Drama Live والبحث** — فهرسة القنوات والبحث في الخلفية مع شريط تصنيفات فرعي يعرض جميع قنوات Drama Live (~2000+ قناة بجميع فئاتها الرياضية والعربية والإخبارية والترفيهية)، وقوائم افتراضية سريعة وعرض شعارات القنوات بتسريع معالج الرسوميات (GPU).
 
 ## Verification
 
-The package is `app.anashot.pilot`, version code 22. This build retains the development signing certificate used by previous pilots. The SHA-256 certificate fingerprint is `e049f05a3e8edb0769fa4b4ff4043b0b64197dd850f75d9e81259cbad3fcbbba`. Check the APK against `SHA256SUMS`. The source archive includes the app and shared code. [Provider source and notices](https://github.com/Bmak7/AnaShot-Providers/releases/tag/catalog-17) are distributed separately.
+The package is `app.anashot.pilot`, version code 23. This build retains the development signing certificate used by previous pilots. The SHA-256 certificate fingerprint is `e049f05a3e8edb0769fa4b4ff4043b0b64197dd850f75d9e81259cbad3fcbbba`. Check the APK against `SHA256SUMS`. The source archive includes the app and shared code. [Provider source and notices](https://github.com/Bmak7/AnaShot-Providers/releases/tag/catalog-17) are distributed separately.

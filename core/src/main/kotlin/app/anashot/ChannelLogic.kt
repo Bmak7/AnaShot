@@ -69,8 +69,21 @@ data class Station(
     val key: String = source.entry.id + ":" + channel.ref
     val qualityLabel: String? = extractQualityLabel(channel.group) ?: extractQualityLabel(channel.name)
     val qualityRank: Int = qualityGroupRank(channel.group, channel.name)
-    val isBein: Boolean = isBeinSportsChannel(channel.group, channel.name)
+    val cleanName: String = cleanChannelDisplayName(channel.name)
+    val rawCleanGroup: String = cleanRawChannelGroup(channel.group)
+    val normalizedGroup: String = normalizeChannelGroup(channel.group, channel.name)
+    val isSports: Boolean = isSportsChannel(channel.group, channel.name)
+    val isBein: Boolean = isSports && isBeinNameOrGroup(channel.group, channel.name)
     val isAlgeria: Boolean = isAlgeriaChannel(channel.group, channel.name)
+    val searchTokens: String = buildString {
+        append(normalizedToken(channel.name))
+        append(' ')
+        append(normalizedToken(normalizedGroup))
+        append(' ')
+        append(normalizedToken(rawCleanGroup))
+        append(' ')
+        append(normalizedToken(source.entry.name))
+    }
 
     fun toBroadcast(): Broadcast = Broadcast(
         source = source,
@@ -93,6 +106,25 @@ data class AggregatedChannel(
 ) {
     val sourceNames: List<String> = stations.map { it.source.entry.name }.distinct()
     val providerCount: Int = stations.map { it.source.entry.id }.distinct().size
+    val bestQualityLabel: String? = run {
+        val pool = if (preferredProviderId != null) {
+            stations.filter { it.source.entry.id == preferredProviderId }.ifEmpty { stations }
+        } else {
+            stations
+        }
+        pool.maxByOrNull { it.qualityRank }?.qualityLabel
+            ?: extractQualityLabel(group)
+            ?: extractQualityLabel(name)
+    }
+    val searchTokens: String = buildString {
+        append(normalizedToken(name))
+        append(' ')
+        append(normalizedToken(group))
+        for (srcName in sourceNames) {
+            append(' ')
+            append(normalizedToken(srcName))
+        }
+    }
 
     fun program(): Fixture {
         val orderedStations = if (preferredProviderId != null) {
@@ -178,6 +210,15 @@ private val BEIN_NUMBERED_OR_4K_REGEX = Regex(
     RegexOption.IGNORE_CASE
 )
 
+private val ARABIC_MARKS_REGEX = Regex("[\\p{M}ـ]")
+private val WHITESPACE_REGEX = Regex("\\s+")
+private val FIRST_NUMBER_REGEX = Regex("(\\d+)")
+private val DISPLAY_QUALITY_STRIP_REGEX = Regex(
+    "\\s*(?:[(\\[\\-]\\s*(?:4k|uhd|fhd|hd|sd|low|hevc|1080p?|720p?|480p?|360p?|244p?|240p?)\\s*[)\\]]?|\\b(?:4k|uhd|fhd|hd|sd|low|hevc|1080p?|720p?|480p?|360p?|244p?|240p?)\\b)",
+    RegexOption.IGNORE_CASE
+)
+private val CHANNEL_SPLIT_DELIM_REGEX = Regex("\\s*[/,|،+&]\\s*")
+
 private fun convertArabicDigits(input: String): String = buildString(input.length) {
     for (ch in input) {
         when (ch) {
@@ -195,7 +236,7 @@ private fun normalizeArabicChars(input: String): String = convertArabicDigits(in
     .replace('آ', 'ا')
     .replace('ى', 'ي')
     .replace('ة', 'ه')
-    .replace(Regex("[\\p{M}ـ]"), "")
+    .replace(ARABIC_MARKS_REGEX, "")
 
 /**
  * Bilingual canonical key for matching broadcast channel names across Arabic & English providers.
@@ -206,7 +247,7 @@ fun matchChannelKey(name: String?): String {
     if (name.isNullOrBlank()) return ""
     var s = normalizeArabicChars(
         name.replace(CHANNEL_QUALITY_SUFFIX, " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(WHITESPACE_REGEX, " ")
             .trim()
     )
 
@@ -369,18 +410,31 @@ fun isAlgeriaChannel(group: String?, name: String?): Boolean {
     return ALGERIA_CHANNEL_KEYWORDS.any { it in nm }
 }
 
+private fun isBeinNameOrGroup(group: String?, name: String?): Boolean {
+    val combined = normalizeArabicChars("${group.orEmpty()} ${name.orEmpty()}")
+    return "bein" in combined || "بي ان" in combined || "بين سبورت" in combined
+}
+
 /**
  * Bilingual beIN SPORTS check examining both `group` and `name` while strictly rejecting
  * kids/movies/entertainment channels (e.g., `Baraem`, `Boomerang`, `beIN Movies`, `Jeem`).
  */
 fun isBeinSportsChannel(group: String?, name: String?): Boolean {
     if (!isSportsChannel(group, name)) return false
-    val combined = normalizeArabicChars("${group.orEmpty()} ${name.orEmpty()}")
-    return "bein" in combined || "بي ان" in combined || "بين سبورت" in combined
+    return isBeinNameOrGroup(group, name)
+}
+
+internal fun cleanRawChannelGroup(group: String?): String {
+    val cleaned = repairArabicMojibake(group?.trim().orEmpty())
+        .replace('_', ' ')
+        .replace(CHANNEL_QUALITY_SUFFIX, " ")
+        .replace(WHITESPACE_REGEX, " ")
+        .trim()
+    return cleaned.ifBlank { "Live TV" }
 }
 
 fun normalizeChannelGroup(group: String?, name: String?): String {
-    val raw = repairArabicMojibake(group?.trim().orEmpty()).replace('_', ' ').replace(Regex("\\s+"), " ").trim()
+    val raw = repairArabicMojibake(group?.trim().orEmpty()).replace('_', ' ').replace(WHITESPACE_REGEX, " ").trim()
     val combined = normalizeArabicChars("$raw ${name.orEmpty()}")
     if (isBeinSportsChannel(raw, name)) {
         return "beIN SPORTS"
@@ -396,7 +450,7 @@ fun normalizeChannelGroup(group: String?, name: String?): String {
         "ad sport" in combined || "abu dhabi" in combined || "ابوظبي الرياضيه" in combined || "ابو ظبي الرياضيه" in combined -> "AD Sports"
         "dubai sport" in combined || "دبي الرياضيه" in combined -> "Dubai Sports"
         "arryadia" in combined || "الرياضيه المغربيه" in combined -> "Arryadia"
-        raw.isNotBlank() -> raw.replace(CHANNEL_QUALITY_SUFFIX, " ").replace(Regex("\\s+"), " ").trim().ifBlank { "Sports" }
+        raw.isNotBlank() -> raw.replace(CHANNEL_QUALITY_SUFFIX, " ").replace(WHITESPACE_REGEX, " ").trim().ifBlank { "Sports" }
         else -> "Sports"
     }
 }
@@ -448,14 +502,14 @@ fun channelSortKey(name: String): ChannelSortKey {
         listOf("news", "نيوز", "afc", "nba", "f1").any { it in norm } -> 4
         else -> 0
     }
-    val num = if (isDedicated4k) 99 else Regex("(\\d+)").find(norm)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: Int.MAX_VALUE
+    val num = if (isDedicated4k) 99 else FIRST_NUMBER_REGEX.find(norm)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: Int.MAX_VALUE
     return ChannelSortKey(tier, num, norm)
 }
 
-private fun cleanChannelDisplayName(raw: String): String {
+internal fun cleanChannelDisplayName(raw: String): String {
     val stripped = raw
-        .replace(Regex("\\s*(?:[(\\[\\-]\\s*(?:4k|uhd|fhd|hd|sd|low|hevc|1080p?|720p?|480p?|360p?|244p?|240p?)\\s*[)\\]]?|\\b(?:4k|uhd|fhd|hd|sd|low|hevc|1080p?|720p?|480p?|360p?|244p?|240p?)\\b)", RegexOption.IGNORE_CASE), " ")
-        .replace(Regex("\\s+"), " ")
+        .replace(DISPLAY_QUALITY_STRIP_REGEX, " ")
+        .replace(WHITESPACE_REGEX, " ")
         .trim()
     val rawLower = raw.lowercase()
     // Keep "4K" when it IS the channel's identity (e.g. "beIN 4K" or "beIN SPORTS 4K")
@@ -482,15 +536,22 @@ private fun orderAndMergeStations(
     return preferred + others
 }
 
+fun indexStationsByKey(stations: List<Station>): Map<String, List<Station>> =
+    if (stations.isEmpty()) emptyMap() else stations.groupBy { it.normalizedKey }
+
 fun aggregateChannels(
     visibleStations: List<Station>,
     allStations: List<Station> = visibleStations,
     liveChannelKeys: Set<String> = emptySet(),
-    preferredProviderId: String? = null
+    preferredProviderId: String? = null,
+    allByKeyOverride: Map<String, List<Station>>? = null,
+    preserveNativeNonSportsGroups: Boolean = false
 ): List<AggregatedChannel> {
-    val allByKey = allStations.groupBy { it.normalizedKey }
+    if (visibleStations.isEmpty()) return emptyList()
+    val allByKey = allByKeyOverride ?: allStations.groupBy { it.normalizedKey }
     val grouped = visibleStations.groupBy { st ->
-        normalizeChannelGroup(st.channel.group, st.channel.name) to st.normalizedKey
+        val grp = if (preserveNativeNonSportsGroups && !st.isSports) st.rawCleanGroup else st.normalizedGroup
+        grp to st.normalizedKey
     }
     return grouped.map { (groupAndKey, groupStations) ->
         val (group, normKey) = groupAndKey
@@ -498,7 +559,7 @@ fun aggregateChannels(
         val ordered = orderAndMergeStations(fullPool, preferredProviderId)
         val displayPrimary = orderAndMergeStations(groupStations, preferredProviderId).first()
         val logo = ordered.firstNotNullOfOrNull { it.channel.logoUrl?.takeIf(String::isNotBlank) }
-        val displayName = cleanChannelDisplayName(displayPrimary.channel.name)
+        val displayName = displayPrimary.cleanName
         AggregatedChannel(
             key = "$group:$normKey:${preferredProviderId ?: "all"}",
             matchKey = normKey,
@@ -600,10 +661,27 @@ fun buildAlgeriaProviderRails(
 
 private fun fixtureTargetKeys(channelName: String?): Set<String> {
     if (channelName.isNullOrBlank()) return emptySet()
-    return channelName.split(Regex("\\s*[/,|،+&]\\s*"))
+    return channelName.split(CHANNEL_SPLIT_DELIM_REGEX)
         .map { matchChannelKey(it) }
         .filter { it.length >= 3 }
         .toSet()
+}
+
+/**
+ * O(1) indexed version of [enrichFixtureWithChannels] using a precomputed [stationsByKey] map
+ * so rendering hundreds of match cards never scans 2,000+ stations per card on the UI thread.
+ */
+fun enrichFixtureWithStationIndex(
+    game: Fixture,
+    stationsByKey: Map<String, List<Station>>
+): Fixture {
+    if (stationsByKey.isEmpty()) return game
+    val targets = fixtureTargetKeys(game.broadcastChannel)
+    if (targets.isEmpty()) return game
+
+    val candidateStations = targets.flatMap { stationsByKey[it].orEmpty() }
+    if (candidateStations.isEmpty()) return game
+    return enrichFixtureFromCandidates(game, candidateStations)
 }
 
 /**
@@ -613,20 +691,27 @@ private fun fixtureTargetKeys(channelName: String?): Set<String> {
  * 2) Cross-provider matching channels (with their own quality tiers), sorted highest-quality-first.
  */
 fun enrichFixtureWithChannels(game: Fixture, stations: List<Station>): Fixture {
+    if (stations.isEmpty()) return game
     val targets = fixtureTargetKeys(game.broadcastChannel)
     if (targets.isEmpty()) return game
+    val candidateStations = stations.filter { it.normalizedKey in targets }
+    if (candidateStations.isEmpty()) return game
+    return enrichFixtureFromCandidates(game, candidateStations)
+}
 
+private fun enrichFixtureFromCandidates(
+    game: Fixture,
+    candidateStations: List<Station>
+): Fixture {
     val existingProviders = game.broadcasts.map { it.source.entry.id }.toSet()
     val existingKeys = game.broadcasts.map { it.source.entry.id to it.ref }.toMutableSet()
 
-    val matching = stations.filter { it.normalizedKey in targets }
-        .sortedWith(
-            compareByDescending<Station> { it.qualityRank }
-                .thenByDescending { !it.channel.logoUrl.isNullOrBlank() }
-                .thenBy { it.source.entry.id }
-                .thenBy { it.channel.ref }
-        )
-    if (matching.isEmpty()) return game
+    val matching = candidateStations.sortedWith(
+        compareByDescending<Station> { it.qualityRank }
+            .thenByDescending { !it.channel.logoUrl.isNullOrBlank() }
+            .thenBy { it.source.entry.id }
+            .thenBy { it.channel.ref }
+    )
 
     val extra = mutableListOf<Broadcast>()
     val seenQualityPerProvider = mutableMapOf<String, MutableSet<String>>()

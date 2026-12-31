@@ -41,13 +41,16 @@ suspend fun <T> providerCall(timeout: Long = 20_000, block: () -> T): T? =
         }
     }
 
-fun dayWindow(now: Long): WindowUtc {
+fun dayWindow(now: Long): WindowUtc = dayWindowOffset(now, 0)
+
+fun dayWindowOffset(now: Long, dayOffset: Int): WindowUtc {
     val day = Calendar.getInstance().apply {
         timeInMillis = now
         set(Calendar.HOUR_OF_DAY, 0)
         set(Calendar.MINUTE, 0)
         set(Calendar.SECOND, 0)
         set(Calendar.MILLISECOND, 0)
+        if (dayOffset != 0) add(Calendar.DAY_OF_MONTH, dayOffset)
     }
     val start = day.timeInMillis
     day.add(Calendar.DAY_OF_MONTH, 1)

@@ -45,6 +45,7 @@ internal fun DesktopEspnDialog(
     matchedEvent: EspnScoreboardEvent? = null,
     arabic: Boolean,
     onFindReplay: (() -> Unit)? = null,
+    onExplore: ((ExploreDestination) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val targetKey = remember(fixture.key, sofascoreEvent?.eventId, matchedEvent?.eventId) {
@@ -208,7 +209,16 @@ internal fun DesktopEspnDialog(
                             .padding(horizontal = 18.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .then(
+                                    if (onExplore != null && (ev?.homeId ?: 0L) > 0L) {
+                                        Modifier.clickable { onExplore(ExploreDestination.Club(ev!!.homeId)) }
+                                    } else Modifier
+                                ),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                             DesktopTeamCrest(homeLogo, fixture.homeMark, homeName, 46.dp)
                             Spacer(Modifier.height(6.dp))
                             DesktopLabel(homeName, 13, White, FontWeight.Bold, lines = 2, center = true)
@@ -226,10 +236,29 @@ internal fun DesktopEspnDialog(
                             ).joinToString(" · ")
                             if (sub.isNotBlank()) {
                                 Spacer(Modifier.height(3.dp))
-                                DesktopLabel(sub, 11, Muted, FontWeight.Medium)
+                                DesktopLabel(
+                                    sub,
+                                    11,
+                                    if (onExplore != null && (ev?.uniqueTournamentId ?: 0L) > 0L) Lime else Muted,
+                                    FontWeight.Medium,
+                                    modifier = if (onExplore != null && (ev?.uniqueTournamentId ?: 0L) > 0L) {
+                                        Modifier.clickable {
+                                            onExplore(ExploreDestination.Tournament(ev!!.uniqueTournamentId!!, ev.seasonId))
+                                        }
+                                    } else Modifier
+                                )
                             }
                         }
-                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .then(
+                                    if (onExplore != null && (ev?.awayId ?: 0L) > 0L) {
+                                        Modifier.clickable { onExplore(ExploreDestination.Club(ev!!.awayId)) }
+                                    } else Modifier
+                                ),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                             DesktopTeamCrest(awayLogo, fixture.awayMark, awayName, 46.dp)
                             Spacer(Modifier.height(6.dp))
                             DesktopLabel(awayName, 13, White, FontWeight.Bold, lines = 2, center = true)
@@ -307,9 +336,9 @@ internal fun DesktopEspnDialog(
                         else -> {
                             val data = detail!!
                             when (activeTab) {
-                                DesktopCenterTab.OVERVIEW -> DesktopOverviewPane(fixture, ev, data, arabic)
+                                DesktopCenterTab.OVERVIEW -> DesktopOverviewPane(fixture, ev, data, arabic, onExplore)
                                 DesktopCenterTab.LINEUPS -> data.lineups?.let { lu ->
-                                    DesktopLineupsPane(fixture, ev, lu, arabic)
+                                    DesktopLineupsPane(fixture, ev, lu, arabic, onExplore)
                                 }
                                 DesktopCenterTab.STATS -> DesktopStatsPane(
                                     periods = data.statPeriods,
@@ -317,7 +346,7 @@ internal fun DesktopEspnDialog(
                                     onSelectPeriod = { selectedPeriod = it },
                                     arabic = arabic
                                 )
-                                DesktopCenterTab.STANDINGS -> DesktopStandingsPane(fixture, ev, data.standings, arabic)
+                                DesktopCenterTab.STANDINGS -> DesktopStandingsPane(fixture, ev, data.standings, arabic, onExplore)
                             }
                         }
                     }
@@ -332,7 +361,8 @@ private fun DesktopOverviewPane(
     fixture: Fixture,
     ev: SofascoreEvent?,
     detail: SofascoreMatchDetail,
-    arabic: Boolean
+    arabic: Boolean,
+    onExplore: ((ExploreDestination) -> Unit)? = null
 ) {
     detail.bestPlayers?.playerOfTheMatch?.let { potm ->
         Row(
@@ -341,6 +371,11 @@ private fun DesktopOverviewPane(
                 .clip(RoundedCornerShape(12.dp))
                 .background(PanelAlt)
                 .border(1.dp, Gold.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                .then(
+                    if (onExplore != null && potm.player.id > 0L) {
+                        Modifier.clickable { onExplore(ExploreDestination.Player(potm.player.id)) }
+                    } else Modifier
+                )
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -491,7 +526,8 @@ private fun DesktopLineupsPane(
     fixture: Fixture,
     ev: SofascoreEvent?,
     lineups: SofascoreLineups,
-    arabic: Boolean
+    arabic: Boolean,
+    onExplore: ((ExploreDestination) -> Unit)? = null
 ) {
     val homeTitle = (ev?.homeDisplay(arabic, short = true) ?: fixture.home(arabic)) +
         (lineups.home.formation?.let { " ($it)" } ?: "")
@@ -506,15 +542,15 @@ private fun DesktopLineupsPane(
     )
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        DesktopSquadColumn(homeTitle, lineups.home.starters, Lime, arabic, Modifier.weight(1f))
-        DesktopSquadColumn(awayTitle, lineups.away.starters, SkyAccent, arabic, Modifier.weight(1f))
+        DesktopSquadColumn(homeTitle, lineups.home.starters, Lime, arabic, Modifier.weight(1f), onExplore)
+        DesktopSquadColumn(awayTitle, lineups.away.starters, SkyAccent, arabic, Modifier.weight(1f), onExplore)
     }
 
     if (lineups.home.substitutes.isNotEmpty() || lineups.away.substitutes.isNotEmpty()) {
         DesktopLabel(if (arabic) "البدلاء" else "Substitutes", 13, Lime, FontWeight.Bold)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            DesktopSquadColumn(ev?.homeDisplay(arabic, short = true) ?: fixture.home(arabic), lineups.home.substitutes, Lime, arabic, Modifier.weight(1f))
-            DesktopSquadColumn(ev?.awayDisplay(arabic, short = true) ?: fixture.away(arabic), lineups.away.substitutes, SkyAccent, arabic, Modifier.weight(1f))
+            DesktopSquadColumn(ev?.homeDisplay(arabic, short = true) ?: fixture.home(arabic), lineups.home.substitutes, Lime, arabic, Modifier.weight(1f), onExplore)
+            DesktopSquadColumn(ev?.awayDisplay(arabic, short = true) ?: fixture.away(arabic), lineups.away.substitutes, SkyAccent, arabic, Modifier.weight(1f), onExplore)
         }
     }
 }
@@ -525,7 +561,8 @@ private fun DesktopSquadColumn(
     players: List<SofascoreLineupPlayer>,
     accent: Color,
     arabic: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onExplore: ((ExploreDestination) -> Unit)? = null
 ) {
     Column(
         modifier
@@ -537,7 +574,16 @@ private fun DesktopSquadColumn(
         DesktopLabel(title, 12, accent, FontWeight.Bold)
         players.forEach { lp ->
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (onExplore != null && lp.player.id > 0L) {
+                            Modifier.clip(RoundedCornerShape(6.dp)).clickable {
+                                onExplore(ExploreDestination.Player(lp.player.id))
+                            }
+                        } else Modifier
+                    )
+                    .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -640,7 +686,8 @@ private fun DesktopStandingsPane(
     fixture: Fixture,
     ev: SofascoreEvent?,
     tables: List<SofascoreStandingsTable>,
-    arabic: Boolean
+    arabic: Boolean,
+    onExplore: ((ExploreDestination) -> Unit)? = null
 ) {
     val homeId = ev?.homeId ?: 0L
     val awayId = ev?.awayId ?: 0L
@@ -686,6 +733,11 @@ private fun DesktopStandingsPane(
                     Modifier
                         .fillMaxWidth()
                         .background(bg)
+                        .then(
+                            if (onExplore != null && row.teamId > 0L) {
+                                Modifier.clickable { onExplore(ExploreDestination.Club(row.teamId)) }
+                            } else Modifier
+                        )
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

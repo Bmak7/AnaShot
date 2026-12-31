@@ -13,8 +13,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 TOOLS = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0"
-VERSION_CODE = 22
-VERSION_NAME = "0.7.2"
+VERSION_CODE = 23
+VERSION_NAME = "0.8.0"
 TAG = f"{VERSION_NAME}-pilot"
 RELEASE_TAG = f"v{TAG}"
 NAME = "AnaShot-" + TAG
@@ -22,13 +22,14 @@ APK = BUILD / (NAME + ".apk")
 OUT = BUILD / "releases" / TAG
 CERT = "e049f05a3e8edb0769fa4b4ff4043b0b64197dd850f75d9e81259cbad3fcbbba"
 NOTES_EN = (
-    "Adds Sofascore Match Center (live scores, 2D lineups, player ratings, stats, standings, and in-player overlay), "
-    "FootArchives full-match Replays tab (360+ historical & current seasons with native HD MP4 and embedded players), "
-    "and bundled catalog 17 with Drama Live v3."
+    "Redesigned UI across Phone, Tablet & Android TV with Yesterday/Today/Tomorrow schedules and finished scores; "
+    "adds Sofascore Explore hub (bilingual search & full profiles for Clubs, Players with 6-axis attribute radar & career stats, "
+    "and Championships with standings, top players & historical champions); and eliminates Drama Live & search lag."
 )
 NOTES_AR = (
-    "إضافة مركز المباريات عبر Sofascore (النتائج المباشرة، التشكيلة التكتيكية، تقييمات اللاعبين، الإحصائيات والترتيب داخل المشغّل)، "
-    "وتبويب الأرشيف لإعادة المباريات الكاملة عبر FootArchives بأكثر من 360 موسماً وبطولة، وحزمة الإضافات 17 مع Drama Live v3."
+    "تصميم جديد متكامل للهاتف والأجهزة اللوحية وAndroid TV مع تصفح مباريات أمس واليوم وغداً والنتائج النهائية، "
+    "وإضافة قسم استكشف عبر Sofascore (بحث شامل وملفات الأندية واللاعبين مع رادار القدرات وإحصائيات المسيرة والانتقالات، "
+    "والبطولات والترتيب والهدافين وسجل الأبطال)، وتسريع كامل لقنوات Drama Live والبحث بدون أي تهنيج."
 )
 
 

@@ -77,6 +77,7 @@ internal fun MatchCenterSheet(
     inPlayerOverlay: Boolean = false,
     onWatch: (() -> Unit)? = null,
     onFindReplay: (() -> Unit)? = null,
+    onExplore: ((ExploreDestination) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val ar = LocalArabic.current
@@ -211,7 +212,8 @@ internal fun MatchCenterSheet(
             compact = inPlayerOverlay || metrics.isCompact,
             watchFocus = primaryFocus,
             onWatch = onWatch,
-            onFindReplay = onFindReplay
+            onFindReplay = onFindReplay,
+            onExplore = onExplore
         )
 
         // Pill Tab Bar (D-Pad & Touch friendly)
@@ -281,7 +283,8 @@ internal fun MatchCenterSheet(
                             ev = ev,
                             detail = data,
                             ar = ar,
-                            wide = wideLayout
+                            wide = wideLayout,
+                            onExplore = onExplore
                         )
                         MatchCenterTab.LINEUPS -> data.lineups?.let { lu ->
                             LineupsTabContent(
@@ -291,7 +294,8 @@ internal fun MatchCenterSheet(
                                 ar = ar,
                                 wide = wideLayout,
                                 pitchShowAway = pitchShowAway,
-                                onTogglePitchTeam = { pitchShowAway = it }
+                                onTogglePitchTeam = { pitchShowAway = it },
+                                onExplore = onExplore
                             )
                         }
                         MatchCenterTab.STATS -> StatsTabContent(
@@ -306,7 +310,8 @@ internal fun MatchCenterSheet(
                             ev = ev,
                             tables = data.standings,
                             ar = ar,
-                            wide = wideLayout
+                            wide = wideLayout,
+                            onExplore = onExplore
                         )
                     }
                 }
@@ -437,7 +442,8 @@ private fun MatchCenterHeroHeader(
     compact: Boolean,
     watchFocus: FocusRequester,
     onWatch: (() -> Unit)?,
-    onFindReplay: (() -> Unit)? = null
+    onFindReplay: (() -> Unit)? = null,
+    onExplore: ((ExploreDestination) -> Unit)? = null
 ) {
     val isLive = ev?.live ?: game.live
     val isHalftime = ev?.isHalftime == true
@@ -497,14 +503,22 @@ private fun MatchCenterHeroHeader(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (headerSub.isNotBlank()) {
+                val tournId = ev?.uniqueTournamentId?.takeIf { it > 0L }
                 Row(
+                    modifier = if (onExplore != null && tournId != null) {
+                        Modifier
+                            .action(Pill, White.copy(alpha = 0.06f)) {
+                                onExplore(ExploreDestination.Tournament(tournId, ev.seasonId))
+                            }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    } else Modifier,
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (!leagueLogo.isNullOrBlank()) {
                         TeamCrest(leagueLogo, 0, leagueTitle, 18.dp)
                     }
-                    Label(headerSub, 11, Muted, FontWeight.Bold, center = true)
+                    Label(headerSub, 11, if (onExplore != null && tournId != null) Lime else Muted, FontWeight.Bold, center = true)
                 }
             }
 
@@ -524,7 +538,20 @@ private fun MatchCenterHeroHeader(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val homeId = ev?.homeId?.takeIf { it > 0L }
+                    val awayId = ev?.awayId?.takeIf { it > 0L }
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .then(
+                                if (onExplore != null && homeId != null) {
+                                    Modifier.action(RoundedCornerShape(14.dp)) {
+                                        onExplore(ExploreDestination.Club(homeId))
+                                    }.padding(vertical = 4.dp)
+                                } else Modifier
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         TeamCrest(homeLogo, game.homeMark, game.match.home.name, crestSize)
                         Spacer(Modifier.height(5.dp))
                         Label(
@@ -572,7 +599,18 @@ private fun MatchCenterHeroHeader(
                             Label(subScore, 10, Muted, FontWeight.SemiBold, center = true)
                         }
                     }
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .then(
+                                if (onExplore != null && awayId != null) {
+                                    Modifier.action(RoundedCornerShape(14.dp)) {
+                                        onExplore(ExploreDestination.Club(awayId))
+                                    }.padding(vertical = 4.dp)
+                                } else Modifier
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         TeamCrest(awayLogo, game.awayMark, game.match.away.name, crestSize)
                         Spacer(Modifier.height(5.dp))
                         Label(
@@ -671,11 +709,12 @@ private fun OverviewTabContent(
     ev: SofascoreEvent?,
     detail: SofascoreMatchDetail,
     ar: Boolean,
-    wide: Boolean
+    wide: Boolean,
+    onExplore: ((ExploreDestination) -> Unit)? = null
 ) {
     // Best Players / Player of the Match Spotlight
     detail.bestPlayers?.let { bp ->
-        BestPlayersCard(bp, game, ev, ar, wide)
+        BestPlayersCard(bp, game, ev, ar, wide, onExplore)
     }
 
     // Chronological Match Timeline (Kickoff -> FT)
@@ -765,7 +804,8 @@ private fun BestPlayersCard(
     game: Fixture,
     ev: SofascoreEvent?,
     ar: Boolean,
-    wide: Boolean
+    wide: Boolean,
+    onExplore: ((ExploreDestination) -> Unit)? = null
 ) {
     val potm = bp.playerOfTheMatch
     val topPeers = remember(bp) {
@@ -788,7 +828,15 @@ private fun BestPlayersCard(
         ) {
             if (potm != null) {
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (onExplore != null && potm.player.id > 0L) {
+                                Modifier.action(RoundedCornerShape(12.dp)) {
+                                    onExplore(ExploreDestination.Player(potm.player.id))
+                                }.padding(4.dp)
+                            } else Modifier
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -816,7 +864,15 @@ private fun BestPlayersCard(
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     topPeers.forEach { (entry, isHome) ->
                         Row(
-                            Modifier.fillMaxWidth(),
+                            Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (onExplore != null && entry.player.id > 0L) {
+                                        Modifier.action(RoundedCornerShape(10.dp)) {
+                                            onExplore(ExploreDestination.Player(entry.player.id))
+                                        }.padding(3.dp)
+                                    } else Modifier
+                                ),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(9.dp)
                         ) {
@@ -1058,7 +1114,8 @@ private fun LineupsTabContent(
     ar: Boolean,
     wide: Boolean,
     pitchShowAway: Boolean,
-    onTogglePitchTeam: (Boolean) -> Unit
+    onTogglePitchTeam: (Boolean) -> Unit,
+    onExplore: ((ExploreDestination) -> Unit)? = null
 ) {
     val homeTitle = ev?.homeDisplay(ar, short = true) ?: game.home(ar)
     val awayTitle = ev?.awayDisplay(ar, short = true) ?: game.away(ar)
@@ -1093,6 +1150,7 @@ private fun LineupsTabContent(
                     lineup = lineups.home,
                     fallbackAccent = Lime,
                     ar = ar,
+                    onExplore = onExplore,
                     modifier = Modifier.weight(1f)
                 )
                 TacticalPitchCard(
@@ -1100,6 +1158,7 @@ private fun LineupsTabContent(
                     lineup = lineups.away,
                     fallbackAccent = Sky,
                     ar = ar,
+                    onExplore = onExplore,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -1128,6 +1187,7 @@ private fun LineupsTabContent(
                 lineup = chosenLineup,
                 fallbackAccent = if (pitchShowAway) Sky else Lime,
                 ar = ar,
+                onExplore = onExplore,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -1137,8 +1197,8 @@ private fun LineupsTabContent(
     SectionTitle(tr("Starting XI", "التشكيلة الأساسية"))
     if (wide) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            SquadListCard(homeTitle, lineups.home.starters, Lime, ar, Modifier.weight(1f))
-            SquadListCard(awayTitle, lineups.away.starters, Sky, ar, Modifier.weight(1f))
+            SquadListCard(homeTitle, lineups.home.starters, Lime, ar, Modifier.weight(1f), onExplore)
+            SquadListCard(awayTitle, lineups.away.starters, Sky, ar, Modifier.weight(1f), onExplore)
         }
     } else {
         val activeSquad = if (pitchShowAway) lineups.away.starters else lineups.home.starters
@@ -1147,7 +1207,8 @@ private fun LineupsTabContent(
             players = activeSquad,
             accent = if (pitchShowAway) Sky else Lime,
             ar = ar,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
+            onExplore = onExplore
         )
     }
 
@@ -1157,8 +1218,8 @@ private fun LineupsTabContent(
         SectionTitle(tr("Substitutes", "البدلاء"))
         if (wide) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SquadListCard(homeTitle, lineups.home.substitutes, Lime, ar, Modifier.weight(1f))
-                SquadListCard(awayTitle, lineups.away.substitutes, Sky, ar, Modifier.weight(1f))
+                SquadListCard(homeTitle, lineups.home.substitutes, Lime, ar, Modifier.weight(1f), onExplore)
+                SquadListCard(awayTitle, lineups.away.substitutes, Sky, ar, Modifier.weight(1f), onExplore)
             }
         } else {
             val activeSubs = if (pitchShowAway) lineups.away.substitutes else lineups.home.substitutes
@@ -1168,7 +1229,8 @@ private fun LineupsTabContent(
                     players = activeSubs,
                     accent = if (pitchShowAway) Sky else Lime,
                     ar = ar,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    onExplore = onExplore
                 )
             }
         }
@@ -1243,7 +1305,8 @@ private fun TacticalPitchCard(
     lineup: SofascoreTeamLineup,
     fallbackAccent: Color,
     ar: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onExplore: ((ExploreDestination) -> Unit)? = null
 ) {
     val rows = remember(lineup.starters, lineup.formation) {
         // Render Attack at top -> GK at bottom for natural broadcast pitch perspective
@@ -1305,7 +1368,15 @@ private fun TacticalPitchCard(
                     ) {
                         linePlayers.forEach { lp ->
                             Column(
-                                Modifier.widthIn(min = 48.dp, max = 74.dp),
+                                Modifier
+                                    .widthIn(min = 48.dp, max = 74.dp)
+                                    .then(
+                                        if (onExplore != null && lp.player.id > 0L) {
+                                            Modifier.action(RoundedCornerShape(10.dp)) {
+                                                onExplore(ExploreDestination.Player(lp.player.id))
+                                            }.padding(2.dp)
+                                        } else Modifier
+                                    ),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
@@ -1368,7 +1439,8 @@ private fun SquadListCard(
     players: List<SofascoreLineupPlayer>,
     accent: Color,
     ar: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onExplore: ((ExploreDestination) -> Unit)? = null
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1394,8 +1466,14 @@ private fun SquadListCard(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .focusable()
-                        .padding(vertical = 2.dp),
+                        .then(
+                            if (onExplore != null && lp.player.id > 0L) {
+                                Modifier.action(RoundedCornerShape(10.dp)) {
+                                    onExplore(ExploreDestination.Player(lp.player.id))
+                                }
+                            } else Modifier.focusable()
+                        )
+                        .padding(vertical = 3.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1562,7 +1640,8 @@ private fun StandingsTabContent(
     ev: SofascoreEvent?,
     tables: List<SofascoreStandingsTable>,
     ar: Boolean,
-    wide: Boolean
+    wide: Boolean,
+    onExplore: ((ExploreDestination) -> Unit)? = null
 ) {
     val homeId = ev?.homeId ?: 0L
     val awayId = ev?.awayId ?: 0L
@@ -1615,8 +1694,15 @@ private fun StandingsTabContent(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .background(rowBg)
-                            .focusable()
+                            .then(
+                                if (onExplore != null && row.teamId > 0L) {
+                                    Modifier.action(RoundedCornerShape(8.dp), rowBg) {
+                                        onExplore(ExploreDestination.Club(row.teamId))
+                                    }
+                                } else {
+                                    Modifier.background(rowBg).focusable()
+                                }
+                            )
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {

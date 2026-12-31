@@ -30,15 +30,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-internal val Navy = Color(0xff070c12)
-internal val Panel = Color(0xff101824)
-internal val PanelAlt = Color(0xff172233)
-internal val White = Color(0xfff6f8fc)
-internal val Muted = Color(0xff9fb0c7)
-internal val Dim = Color(0xff6b7c93)
-internal val Lime = Color(0xffc1fc59)
-internal val Coral = Color(0xffff4d6a)
-internal val Gold = Color(0xfff59e0b)
+internal val Navy = Color(0xff05080f)
+internal val Panel = Color(0xff0e1525)
+internal val PanelAlt = Color(0xff151f34)
+internal val White = Color(0xfff6f9ff)
+internal val Muted = Color(0xff94a5c0)
+internal val Dim = Color(0xff62738e)
+internal val Lime = Color(0xffc4ff4d)
+internal val Coral = Color(0xffff4769)
+internal val Gold = Color(0xfffbb124)
 internal val Pill = RoundedCornerShape(50)
 
 private fun parsePath(data: String) = PathParser().parsePathString(data).toPath()
@@ -183,6 +183,64 @@ internal fun DesktopTeamCrest(
             )
         } else {
             DesktopEmblem(fallbackIndex, initial, diameter * 0.8f)
+        }
+    }
+}
+
+@Composable
+internal fun DesktopPlayerPortrait(
+    imageUrl: String?,
+    name: String,
+    diameter: Dp,
+    badgeText: String? = null,
+    modifier: Modifier = Modifier
+) {
+    val initials = name.trim().split(" ").filter { it.isNotBlank() }.take(2)
+        .mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").ifBlank { "P" }
+    val loaded by produceState<LoadedDesktopImage?>(initialValue = null, imageUrl) {
+        value = DesktopImageLoader.load(imageUrl)
+    }
+    Box(modifier.size(diameter)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(PanelAlt)
+                .border(1.dp, White.copy(alpha = 0.14f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            val img = loaded?.bitmap
+            if (img != null) {
+                Image(
+                    bitmap = img,
+                    contentDescription = name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Text(
+                    initials,
+                    color = Lime,
+                    fontWeight = FontWeight.Black,
+                    fontSize = (diameter.value * 0.30f).sp
+                )
+            }
+        }
+        if (!badgeText.isNullOrBlank()) {
+            Surface(
+                shape = Pill,
+                color = Navy,
+                border = BorderStroke(1.dp, Lime.copy(alpha = 0.45f)),
+                modifier = Modifier.align(Alignment.BottomEnd)
+            ) {
+                Text(
+                    badgeText,
+                    color = Lime,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Black,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                )
+            }
         }
     }
 }

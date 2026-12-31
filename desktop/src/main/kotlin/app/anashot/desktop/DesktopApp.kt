@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.anashot.*
 import app.anashot.api.ChannelProvider
+import app.anashot.api.ChannelsOnly
+import app.anashot.api.Status
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -41,7 +43,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-internal enum class DesktopTab { MATCHES, CHANNELS, REPLAYS, SETTINGS }
+internal enum class DesktopTab { MATCHES, CHANNELS, EXPLORE, REPLAYS, SETTINGS }
+
+private const val DRAMA_LIVE_ID = "dramalive"
 
 internal fun providerSortRank(id: String): Int = when (id) {
     "yacine" -> 0
@@ -81,6 +85,7 @@ internal fun DesktopApp(
     var sofaEvents by remember { mutableStateOf<List<SofascoreEvent>>(emptyList()) }
     var espnEvents by remember { mutableStateOf<List<EspnScoreboardEvent>>(emptyList()) }
     var matchFilter by remember { mutableStateOf(FeedFilter.ALL) }
+    var dayOffset by remember { mutableStateOf(0) }
     var channelFilter by remember { mutableStateOf<ChannelFilter>(ChannelFilter.BeinSports) }
     var searchQuery by remember { mutableStateOf("") }
     var replayRefreshNonce by remember { mutableStateOf(0) }
@@ -89,6 +94,7 @@ internal fun DesktopApp(
     var matchCenterTarget by remember {
         mutableStateOf<Triple<Fixture, SofascoreEvent?, EspnScoreboardEvent?>?>(null)
     }
+    var exploreStack by remember { mutableStateOf<List<ExploreDestination>>(emptyList()) }
     var activePlayback by remember { mutableStateOf<ActivePlaybackSession?>(null) }
     var lastPlayed by remember { mutableStateOf<DesktopLastPlayed?>(null) }
     var activeQueue by remember { mutableStateOf<PlaybackQueue?>(null) }
@@ -150,10 +156,15 @@ internal fun DesktopApp(
                         runCatching { chProvider.listChannels() }.getOrNull()
                     }
                     if (!liveList.isNullOrEmpty()) {
-                        withContext(Dispatchers.IO) {
-                            feedCache.saveChannels(src.entry.id, src.entry.version, liveList, System.currentTimeMillis())
+                        if (src.entry.id != DRAMA_LIVE_ID) {
+                            withContext(Dispatchers.IO) {
+                                feedCache.saveChannels(src.entry.id, src.entry.version, liveList, System.currentTimeMillis())
+                            }
                         }
-                        byProvider[src.entry.id] = liveList.map { ch -> Station(src, ch, matchChannelKey(ch.name)) }
+                        val builtStations = withContext(Dispatchers.Default) {
+                            liveList.map { ch -> Station(src, ch, matchChannelKey(ch.name)) }
+                        }
+                        byProvider[src.entry.id] = builtStations
                         stations = channelProviders.flatMap { byProvider[it.entry.id].orEmpty() }
                     }
                 }
@@ -162,7 +173,7 @@ internal fun DesktopApp(
             channelsLoading = false
         }
         scope.launch {
-            val win = dayWindow(System.currentTimeMillis())
+            val win = dayWindowOffset(System.currentTimeMillis(), dayOffset)
             val freshSofa = SofascoreClient.getTodayEvents(window = win, force = false)
             if (freshSofa.isNotEmpty()) {
                 sofaEvents = freshSofa
@@ -173,8 +184,24 @@ internal fun DesktopApp(
                         if (ch != null && ev.broadcastChannel == null) ev.copy(broadcastChannel = ch) else ev
                     }
                 }
-            } else {
+            } else if (dayOffset == 0) {
                 espnEvents = EspnClient.getTodayScoreboard(force = false)
+            }
+        }
+    }
+
+    LaunchedEffect(dayOffset) {
+        if (dayOffset != 0) sofaEvents = emptyList()
+        val win = dayWindowOffset(System.currentTimeMillis(), dayOffset)
+        val freshSofa = SofascoreClient.getTodayEvents(window = win, force = false)
+        if (freshSofa.isNotEmpty()) {
+            sofaEvents = freshSofa
+            val chs = SofascoreClient.prefetchBroadcastChannels(freshSofa)
+            if (chs.isNotEmpty()) {
+                sofaEvents = freshSofa.map { ev ->
+                    val ch = chs[ev.eventId]
+                    if (ch != null && ev.broadcastChannel == null) ev.copy(broadcastChannel = ch) else ev
+                }
             }
         }
     }
@@ -345,30 +372,48 @@ internal fun DesktopApp(
         onPlaybackActiveChanged(false)
     }
 
-    // Enrich fixtures with Sofascore (scores, halftime, crests, bilingual names, broadcast TV) + stations + ESPN fallback
-    val enrichedFixtures = remember(scheduleState.fixtures, stations, sofaEvents, espnEvents, settings.scheduleSource) {
-        val nowMs = System.currentTimeMillis()
-        val providerEnriched = scheduleState.fixtures.map { fx ->
-            val sofa = SofascoreMatcher.matchFixture(fx, sofaEvents)
-            if (sofa != null) {
-                SofascoreMatcher.enrichFixtureWithSofascore(fx, sofa, nowMs)
-            } else {
-                val espn = EspnMatchMatcher.matchFixture(fx, espnEvents)
-                EspnMatchMatcher.enrichFixtureWithEspn(fx, espn)
+    val stationsByKey by produceState<Map<String, List<Station>>>(emptyMap(), stations) {
+        value = withContext(Dispatchers.Default) { indexStationsByKey(stations) }
+    }
+
+    // Enrich fixtures off-main-thread with Sofascore + O(1) station index + ESPN fallback
+    val enrichedFixtures by produceState<List<Triple<Fixture, SofascoreEvent?, EspnScoreboardEvent?>>>(
+        initialValue = emptyList(),
+        scheduleState.fixtures,
+        stationsByKey,
+        sofaEvents,
+        espnEvents,
+        settings.scheduleSource,
+        dayOffset,
+        matchFilter
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val nowMs = System.currentTimeMillis()
+            val providerBase = if (dayOffset == 0) scheduleState.fixtures else emptyList()
+            val providerEnriched = providerBase.map { fx ->
+                val sofa = SofascoreMatcher.matchFixture(fx, sofaEvents)
+                if (sofa != null) {
+                    SofascoreMatcher.enrichFixtureWithSofascore(fx, sofa, nowMs)
+                } else {
+                    val espn = EspnMatchMatcher.matchFixture(fx, espnEvents)
+                    EspnMatchMatcher.enrichFixtureWithEspn(fx, espn)
+                }
             }
-        }
-        val selected = SofascoreMatcher.resolveScheduleWithSofascore(
-            enrichedProviderFixtures = providerEnriched,
-            sofascoreEvents = sofaEvents,
-            preferredSourceId = settings.scheduleSource,
-            window = dayWindow(nowMs),
-            nowMs = nowMs
-        ).fixtures
-        selected.map { fx ->
-            val withCh = if (stations.isNotEmpty()) enrichFixtureWithChannels(fx, stations) else fx
-            val sofa = SofascoreMatcher.matchFixture(withCh, sofaEvents)
-            val espn = if (sofa == null) EspnMatchMatcher.matchFixture(withCh, espnEvents) else null
-            Triple(withCh, sofa, espn)
+            val includeFinished = dayOffset < 0 || matchFilter == FeedFilter.FINISHED
+            val selected = SofascoreMatcher.resolveScheduleWithSofascore(
+                enrichedProviderFixtures = providerEnriched,
+                sofascoreEvents = sofaEvents,
+                preferredSourceId = if (dayOffset != 0) SOFASCORE_SCHEDULE_ID else settings.scheduleSource,
+                window = dayWindowOffset(nowMs, dayOffset),
+                nowMs = nowMs,
+                includeFinished = includeFinished
+            ).fixtures
+            selected.map { fx ->
+                val withCh = if (stationsByKey.isNotEmpty()) enrichFixtureWithStationIndex(fx, stationsByKey) else fx
+                val sofa = SofascoreMatcher.matchFixture(withCh, sofaEvents)
+                val espn = if (sofa == null) EspnMatchMatcher.matchFixture(withCh, espnEvents) else null
+                Triple(withCh, sofa, espn)
+            }
         }
     }
 
@@ -404,6 +449,13 @@ internal fun DesktopApp(
                             badge = null,
                             selected = tab == DesktopTab.CHANNELS,
                             onClick = { tab = DesktopTab.CHANNELS }
+                        )
+                        NavRailItem(
+                            icon = DesktopIcons.Explore,
+                            label = if (settings.arabic) "استكشف" else "Explore",
+                            badge = null,
+                            selected = tab == DesktopTab.EXPLORE,
+                            onClick = { tab = DesktopTab.EXPLORE }
                         )
                         NavRailItem(
                             icon = DesktopIcons.Replays,
@@ -454,10 +506,15 @@ internal fun DesktopApp(
                             items = enrichedFixtures,
                             lastPlayed = lastPlayed,
                             filter = matchFilter,
+                            dayOffset = dayOffset,
                             search = searchQuery,
                             arabic = settings.arabic,
                             loading = scheduleState.waiting && enrichedFixtures.isEmpty() && sofaEvents.isEmpty(),
                             onFilterChange = { matchFilter = it },
+                            onDayOffsetChange = { nextDay ->
+                                dayOffset = nextDay
+                                matchFilter = if (nextDay < 0) FeedFilter.FINISHED else FeedFilter.ALL
+                            },
                             onSearchChange = { searchQuery = it },
                             onResumeLast = { lp -> openBroadcasts(lp.title, lp.subtitle, lp.broadcasts, lp.preferred) },
                             onWatch = { fx ->
@@ -474,6 +531,7 @@ internal fun DesktopApp(
 
                         DesktopTab.CHANNELS -> DesktopChannelsView(
                             stations = stations,
+                            stationsByKey = stationsByKey,
                             loading = channelsLoading && stations.isEmpty(),
                             fixtures = enrichedFixtures.map { it.first },
                             providers = activeSources,
@@ -508,6 +566,26 @@ internal fun DesktopApp(
                                         broadcasts = broadcasts
                                     )
                                 }
+                            }
+                        )
+
+                        DesktopTab.EXPLORE -> DesktopExploreView(
+                            externalSearch = "",
+                            stations = stations,
+                            stationsByKey = stationsByKey,
+                            arabic = settings.arabic,
+                            onOpenDestination = { dest -> exploreStack = (exploreStack + dest).takeLast(12) },
+                            onWatchChannel = { ch ->
+                                val broadcasts = ch.stations.map { st ->
+                                    Broadcast(st.source, st.channel.ref, st.channel.name, st.qualityLabel, st.qualityRank)
+                                }
+                                if (broadcasts.isNotEmpty()) {
+                                    openBroadcasts(ch.name, ch.group, broadcasts)
+                                }
+                            },
+                            onSearchReplays = { q ->
+                                searchQuery = FootArchivesParser.toFootArchivesSearchQuery(q).ifBlank { q }
+                                tab = DesktopTab.REPLAYS
                             }
                         )
 
@@ -553,6 +631,26 @@ internal fun DesktopApp(
                 }
             }
 
+            if (exploreStack.isNotEmpty() && matchCenterTarget == null) {
+                DesktopExploreModal(
+                    stack = exploreStack,
+                    arabic = settings.arabic,
+                    onPush = { dest -> exploreStack = (exploreStack + dest).takeLast(12) },
+                    onReplaceTop = { dest -> exploreStack = exploreStack.dropLast(1) + dest },
+                    onPop = { exploreStack = exploreStack.dropLast(1) },
+                    onCloseAll = { exploreStack = emptyList() },
+                    onInspectMatch = { ev ->
+                        val standalone = enrichFixtureWithStationIndex(ev.toStandaloneFixture(), stationsByKey)
+                        matchCenterTarget = Triple(standalone, ev, null)
+                    },
+                    onFindReplays = { q ->
+                        exploreStack = emptyList()
+                        searchQuery = FootArchivesParser.toFootArchivesSearchQuery(q).ifBlank { q }
+                        tab = DesktopTab.REPLAYS
+                    }
+                )
+            }
+
             // Sofascore Match Center Modal (with ESPN fallback)
             matchCenterTarget?.let { (fx, sofa, espn) ->
                 DesktopEspnDialog(
@@ -564,7 +662,12 @@ internal fun DesktopApp(
                         val candidateTeam = fx.homeArabic.takeIf { it.isNotBlank() } ?: fx.match.home.name
                         searchQuery = FootArchivesParser.toFootArchivesSearchQuery(candidateTeam)
                         matchCenterTarget = null
+                        exploreStack = emptyList()
                         tab = DesktopTab.REPLAYS
+                    },
+                    onExplore = { dest ->
+                        matchCenterTarget = null
+                        exploreStack = (exploreStack + dest).takeLast(12)
                     },
                     onDismiss = { matchCenterTarget = null }
                 )
@@ -685,18 +788,21 @@ private fun DesktopMatchesView(
     items: List<Triple<Fixture, SofascoreEvent?, EspnScoreboardEvent?>>,
     lastPlayed: DesktopLastPlayed?,
     filter: FeedFilter,
+    dayOffset: Int,
     search: String,
     arabic: Boolean,
     loading: Boolean,
     onFilterChange: (FeedFilter) -> Unit,
+    onDayOffsetChange: (Int) -> Unit,
     onSearchChange: (String) -> Unit,
     onResumeLast: (DesktopLastPlayed) -> Unit,
     onWatch: (Fixture) -> Unit,
     onStats: (Fixture, SofascoreEvent?, EspnScoreboardEvent?) -> Unit
 ) {
+    val effectiveFilter = if (dayOffset < 0 && filter != FeedFilter.FINISHED) FeedFilter.FINISHED else filter
     val q = search.trim().lowercase()
-    val filtered = remember(items, filter, q, arabic) {
-        val visibleSet = items.map { it.first }.visible(filter).map { it.key }.toSet()
+    val filtered = remember(items, effectiveFilter, q, arabic) {
+        val visibleSet = items.map { it.first }.visible(effectiveFilter).map { it.key }.toSet()
         items.filter { (fx, _, _) ->
             fx.key in visibleSet && (q.isEmpty() ||
                 fx.home(arabic).lowercase().contains(q) ||
@@ -706,32 +812,58 @@ private fun DesktopMatchesView(
     }
 
     Column(Modifier.fillMaxSize()) {
-        // Top bar: Filter pills (Live · Upcoming · All — All always last, matching Mobile) + Search
+        // Top bar: Date Switcher (Yesterday · Today · Tomorrow) + Filter pills + Search
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 listOf(
-                    FeedFilter.LIVE to (if (arabic) "مباشر" else "Live"),
-                    FeedFilter.UPCOMING to (if (arabic) "القادمة" else "Upcoming"),
-                    FeedFilter.ALL to (if (arabic) "الكل" else "All")
-                ).forEach { (f, label) ->
-                    val sel = filter == f
+                    -1 to (if (arabic) "أمس" else "Yesterday"),
+                    0 to (if (arabic) "اليوم" else "Today"),
+                    1 to (if (arabic) "غداً" else "Tomorrow")
+                ).forEach { (d, label) ->
+                    val sel = dayOffset == d
                     Surface(
                         shape = Pill,
-                        color = if (sel) Lime else Panel,
+                        color = if (sel) Lime.copy(alpha = 0.2f) else Panel,
                         border = BorderStroke(1.dp, if (sel) Lime else White.copy(alpha = 0.1f)),
-                        modifier = Modifier.clickable { onFilterChange(f) }
+                        modifier = Modifier.clickable { onDayOffsetChange(d) }
                     ) {
                         Text(
                             label,
-                            color = if (sel) Navy else Muted,
-                            fontSize = 13.sp,
+                            color = if (sel) Lime else Muted,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)
                         )
+                    }
+                }
+
+                if (dayOffset == 0) {
+                    Box(Modifier.width(1.dp).height(18.dp).background(White.copy(alpha = 0.12f)))
+                    listOf(
+                        FeedFilter.ALL to (if (arabic) "الكل" else "All"),
+                        FeedFilter.LIVE to (if (arabic) "مباشر" else "Live"),
+                        FeedFilter.UPCOMING to (if (arabic) "القادمة" else "Upcoming"),
+                        FeedFilter.FINISHED to (if (arabic) "انتهت" else "Finished")
+                    ).forEach { (f, label) ->
+                        val sel = filter == f
+                        Surface(
+                            shape = Pill,
+                            color = if (sel) Lime else Panel,
+                            border = BorderStroke(1.dp, if (sel) Lime else White.copy(alpha = 0.1f)),
+                            modifier = Modifier.clickable { onFilterChange(f) }
+                        ) {
+                            Text(
+                                label,
+                                color = if (sel) Navy else Muted,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -739,7 +871,7 @@ private fun DesktopMatchesView(
                 value = search,
                 placeholder = if (arabic) "ابحث عن فريق أو دوري..." else "Search team or league...",
                 onValueChange = onSearchChange,
-                modifier = Modifier.width(280.dp)
+                modifier = Modifier.width(260.dp)
             )
         }
 
@@ -958,6 +1090,8 @@ private fun MatchCardDesktop(
                         DesktopPulsingDot(Coral, 6.dp)
                         DesktopLabel(fx.match.minute?.let { "$it'" } ?: (if (arabic) "مباشر" else "LIVE"), 11, Coral, FontWeight.Bold)
                     }
+                } else if (fx.match.status == Status.FINISHED) {
+                    DesktopBadgePill(if (arabic) "انتهت" else "FT")
                 } else {
                     val ko = fx.match.kickoffUtc?.let { timeFmt.format(Date(it)) } ?: "--:--"
                     DesktopLabel(ko, 11, Muted, FontWeight.SemiBold)
@@ -997,6 +1131,7 @@ private fun MatchCardDesktop(
 @Composable
 private fun DesktopChannelsView(
     stations: List<Station>,
+    stationsByKey: Map<String, List<Station>>,
     loading: Boolean,
     fixtures: List<Fixture>,
     providers: List<Installed>,
@@ -1018,70 +1153,111 @@ private fun DesktopChannelsView(
         is ChannelFilter.Provider -> if (channelSources.any { it.entry.id == filter.id }) filter else ChannelFilter.BeinSports
         else -> filter
     }
-    val allSportsStations = remember(stations) {
-        stations.filter { isSportsChannel(it.channel.group, it.channel.name) }
-    }
-    val liveKeys = remember(fixtures) { liveChannelKeySet(fixtures) }
-    val searching = search.isNotBlank()
-
-    val onAir = remember(fixtures, stations, effectiveFilter, search) {
-        buildOnAirItems(fixtures, stations, effectiveFilter, search)
-    }
-    val pinnedChannels = remember(stations, pinnedKeys, liveKeys, searching) {
-        if (searching || pinnedKeys.isEmpty()) emptyList()
+    var selectedCategory by remember(effectiveFilter) { mutableStateOf<String?>(null) }
+    var debouncedSearch by remember { mutableStateOf("") }
+    LaunchedEffect(search) {
+        if (search.isBlank()) debouncedSearch = ""
         else {
-            val matching = stations.filter { it.normalizedKey in pinnedKeys }
-            if (matching.isEmpty()) emptyList()
-            else aggregateChannels(matching, stations, liveKeys)
+            delay(130L)
+            debouncedSearch = search
         }
     }
-    val beinRails = remember(channelSources, allSportsStations, liveKeys, effectiveFilter, searching) {
-        if (!searching && effectiveFilter == ChannelFilter.BeinSports) {
-            buildBeinProviderRails(channelSources, allSportsStations, liveKeys, "")
-        } else emptyList()
-    }
-    val algeriaRails = remember(channelSources, stations, liveKeys, effectiveFilter, searching) {
-        if (!searching && effectiveFilter == ChannelFilter.Algeria) {
-            buildAlgeriaProviderRails(channelSources, stations, liveKeys, "")
-        } else emptyList()
+    val searching = debouncedSearch.isNotBlank()
+    val liveKeys = remember(fixtures) { liveChannelKeySet(fixtures) }
+
+    data class DesktopChannelsState(
+        val onAir: List<OnAirChannel> = emptyList(),
+        val pinned: List<AggregatedChannel> = emptyList(),
+        val beinRails: List<ProviderChannelRail> = emptyList(),
+        val algeriaRails: List<ProviderChannelRail> = emptyList(),
+        val groupedSections: List<Pair<String, List<AggregatedChannel>>> = emptyList()
+    )
+
+    val computed by produceState(
+        initialValue = DesktopChannelsState(),
+        stations,
+        stationsByKey,
+        fixtures,
+        channelSources,
+        effectiveFilter,
+        pinnedKeys,
+        liveKeys,
+        debouncedSearch
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val allSportsStations = stations.filter { it.isSports }
+            val onAirItems = buildOnAirItems(fixtures, stations, effectiveFilter, debouncedSearch)
+            val pinnedList = if (searching || pinnedKeys.isEmpty()) emptyList() else {
+                val matching = stations.filter { it.normalizedKey in pinnedKeys }
+                if (matching.isEmpty()) emptyList()
+                else aggregateChannels(matching, stations, liveKeys, allByKeyOverride = stationsByKey)
+            }
+            val bRails = if (!searching && effectiveFilter == ChannelFilter.BeinSports) {
+                buildBeinProviderRails(channelSources, allSportsStations, liveKeys, "")
+            } else emptyList()
+            val aRails = if (!searching && effectiveFilter == ChannelFilter.Algeria) {
+                buildAlgeriaProviderRails(channelSources, stations, liveKeys, "")
+            } else emptyList()
+
+            val base = if (searching) {
+                val qNorm = normalizedToken(debouncedSearch)
+                val pool = when (effectiveFilter) {
+                    is ChannelFilter.Provider -> {
+                        val ownAll = stations.filter { it.source.entry.id == effectiveFilter.id }
+                        aggregateChannels(
+                            ownAll,
+                            stations,
+                            liveKeys,
+                            preferredProviderId = effectiveFilter.id,
+                            allByKeyOverride = stationsByKey,
+                            preserveNativeNonSportsGroups = true
+                        )
+                    }
+                    ChannelFilter.BeinSports -> {
+                        val bein = allSportsStations.filter { it.isBein }
+                        aggregateChannels(bein, allSportsStations, liveKeys)
+                    }
+                    ChannelFilter.Algeria -> {
+                        val dz = stations.filter { it.isAlgeria }
+                        aggregateChannels(dz, stations, liveKeys, allByKeyOverride = stationsByKey)
+                    }
+                }
+                pool.filter { ch -> qNorm.isEmpty() || ch.searchTokens.contains(qNorm) }
+            } else when (effectiveFilter) {
+                ChannelFilter.BeinSports, ChannelFilter.Algeria -> emptyList()
+                is ChannelFilter.Provider -> {
+                    val providerInstalled = channelSources.firstOrNull { it.entry.id == effectiveFilter.id }
+                    val isMultiCategoryIptv = effectiveFilter.id == DRAMA_LIVE_ID || providerInstalled?.provider is ChannelsOnly
+                    val own = if (isMultiCategoryIptv) {
+                        stations.filter { it.source.entry.id == effectiveFilter.id }
+                    } else {
+                        allSportsStations.filter { it.source.entry.id == effectiveFilter.id }
+                    }
+                    aggregateChannels(
+                        visibleStations = own,
+                        allStations = if (isMultiCategoryIptv) stations else allSportsStations,
+                        liveChannelKeys = liveKeys,
+                        preferredProviderId = effectiveFilter.id,
+                        allByKeyOverride = if (isMultiCategoryIptv) stationsByKey else null,
+                        preserveNativeNonSportsGroups = isMultiCategoryIptv
+                    )
+                }
+            }
+            val sections = base.groupBy { it.group }.entries
+                .sortedWith(compareBy<Map.Entry<String, List<AggregatedChannel>>> { groupPriority(it.key) }.thenBy { it.key.lowercase() })
+                .map { it.key to it.value }
+            DesktopChannelsState(onAirItems, pinnedList, bRails, aRails, sections)
+        }
     }
 
-    // Tab-scoped channel search (1:1 with Mobile):
-    // - Provider tab: search scans ALL channels of that selected provider (sports, movies, kids, TOD, Algeria, etc.)
-    // - beIN SPORTS tab: search filters within beIN SPORTS only
-    // - Algeria tab: search filters within Algeria only
-    val groupedSections = remember(stations, allSportsStations, effectiveFilter, liveKeys, search, searching) {
-        val base = if (searching) {
-            val q = search.trim().lowercase()
-            val pool = when (effectiveFilter) {
-                is ChannelFilter.Provider -> {
-                    val ownAll = stations.filter { it.source.entry.id == effectiveFilter.id }
-                    aggregateChannels(ownAll, stations, liveKeys, preferredProviderId = effectiveFilter.id)
-                }
-                ChannelFilter.BeinSports -> {
-                    val bein = allSportsStations.filter { it.isBein }
-                    aggregateChannels(bein, allSportsStations, liveKeys)
-                }
-                ChannelFilter.Algeria -> {
-                    val dz = stations.filter { it.isAlgeria }
-                    aggregateChannels(dz, stations, liveKeys)
-                }
-            }
-            pool.filter { ch ->
-                ch.name.lowercase().contains(q) ||
-                    ch.group.lowercase().contains(q) ||
-                    ch.sourceNames.any { it.lowercase().contains(q) }
-            }
-        } else when (effectiveFilter) {
-            ChannelFilter.BeinSports, ChannelFilter.Algeria -> emptyList()
-            is ChannelFilter.Provider -> {
-                val own = allSportsStations.filter { it.source.entry.id == effectiveFilter.id }
-                aggregateChannels(own, allSportsStations, liveKeys, preferredProviderId = effectiveFilter.id)
-            }
-        }
-        base.groupBy { it.group }.entries
-            .sortedWith(compareBy<Map.Entry<String, List<AggregatedChannel>>> { groupPriority(it.key) }.thenBy { it.key.lowercase() })
-            .map { it.key to it.value }
+    val onAir = computed.onAir
+    val pinnedChannels = computed.pinned
+    val beinRails = computed.beinRails
+    val algeriaRails = computed.algeriaRails
+    val allGroupedSections = computed.groupedSections
+    val groupedSections = remember(allGroupedSections, selectedCategory) {
+        if (selectedCategory == null) allGroupedSections
+        else allGroupedSections.filter { it.first == selectedCategory }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -1116,7 +1292,27 @@ private fun DesktopChannelsView(
             )
         }
 
-        Spacer(Modifier.height(16.dp))
+        if (!searching && allGroupedSections.size >= 2) {
+            Spacer(Modifier.height(10.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item(key = "cat_all") {
+                    FilterChipDesktop(
+                        label = if (arabic) "كل الفئات (${allGroupedSections.sumOf { it.second.size }})"
+                        else "All Categories (${allGroupedSections.sumOf { it.second.size }})",
+                        selected = selectedCategory == null
+                    ) { selectedCategory = null }
+                }
+                items(allGroupedSections, key = { "cat_${it.first}" }) { (catName, catList) ->
+                    val chosen = selectedCategory == catName
+                    FilterChipDesktop(
+                        label = "$catName (${catList.size})",
+                        selected = chosen
+                    ) { selectedCategory = if (chosen) null else catName }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
 
         if (loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

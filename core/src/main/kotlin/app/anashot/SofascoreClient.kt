@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -65,6 +66,10 @@ object SofascoreClient {
     private val detailCache = ConcurrentHashMap<Long, CachedEntry<SofascoreMatchDetail>>()
     private val standingsCache = ConcurrentHashMap<String, CachedEntry<List<SofascoreStandingsTable>>>()
     private val eventChannelsCache = ConcurrentHashMap<Long, CachedEntry<List<String>>>()
+    private val searchCache = ConcurrentHashMap<String, CachedEntry<SofascoreSearchResults>>()
+    private val teamProfileCache = ConcurrentHashMap<Long, CachedEntry<SofascoreTeamProfile>>()
+    private val playerProfileCache = ConcurrentHashMap<Long, CachedEntry<SofascorePlayerProfile>>()
+    private val tournamentProfileCache = ConcurrentHashMap<String, CachedEntry<SofascoreTournamentProfile>>()
 
     @Volatile
     private var tvChannelCatalogCache: CachedEntry<Map<Int, String>>? = null
@@ -294,6 +299,183 @@ object SofascoreClient {
             }
         }
         null
+    }
+
+    /**
+     * Universal football search across Clubs/Teams, Players, and Championships/Leagues
+     * (works natively for both English and Arabic queries).
+     */
+    suspend fun searchAll(query: String, force: Boolean = false): SofascoreSearchResults =
+        withContext(Dispatchers.IO) {
+            val clean = query.trim()
+            if (clean.length < 2) return@withContext SofascoreSearchResults(clean)
+            val cacheKey = clean.lowercase(Locale.ROOT)
+            val now = System.currentTimeMillis()
+            val cached = searchCache[cacheKey]
+            if (!force && cached != null && now - cached.fetchedAtMs < STANDINGS_TTL_MS) {
+                return@withContext cached.value
+            }
+            if (!isAvailable) return@withContext cached?.value ?: SofascoreSearchResults(clean)
+            val encoded = URLEncoder.encode(clean, "UTF-8")
+            val body = fetchJson("$BASE_URL/search/all?q=$encoded&page=0")?.body
+                ?: return@withContext cached?.value ?: SofascoreSearchResults(clean)
+            val parsed = SofascoreExplore.parseSearchAll(clean, body)
+            searchCache[cacheKey] = CachedEntry(now, parsed)
+            parsed
+        }
+
+    /**
+     * Loads full Club / Team profile: metadata, stadium, manager, recent form, squad,
+     * upcoming & recent fixtures, active league standings, and transfers in parallel.
+     */
+    suspend fun getTeamProfile(teamId: Long, force: Boolean = false): SofascoreTeamProfile? =
+        withContext(Dispatchers.IO) {
+            if (teamId <= 0L) return@withContext null
+            val now = System.currentTimeMillis()
+            val cached = teamProfileCache[teamId]
+            if (!force && cached != null && now - cached.fetchedAtMs < DETAIL_STATIC_TTL_MS) {
+                return@withContext cached.value
+            }
+            if (!isAvailable) return@withContext cached?.value
+            val profile = coroutineScope {
+                val headerDef = async { fetchJson("$BASE_URL/team/$teamId")?.body?.let(SofascoreExplore::parseTeamHeader) }
+                val squadDef = async { fetchJson("$BASE_URL/team/$teamId/players")?.body?.let(SofascoreExplore::parseTeamSquad).orEmpty() }
+                val tournsDef = async { fetchJson("$BASE_URL/team/$teamId/unique-tournaments")?.body?.let(SofascoreExplore::parseTeamTournaments).orEmpty() }
+                val nextDef = async { fetchJson("$BASE_URL/team/$teamId/events/next/0")?.body?.let(SofascoreMatcher::parseEventsList).orEmpty() }
+                val lastDef = async { fetchJson("$BASE_URL/team/$teamId/events/last/0")?.body?.let(SofascoreMatcher::parseEventsList).orEmpty() }
+                val standSeasonDef = async { fetchJson("$BASE_URL/team/$teamId/standings/seasons")?.body?.let(SofascoreExplore::parseTeamActiveLeagueSeason) }
+                val transfersDef = async { fetchJson("$BASE_URL/team/$teamId/transfers")?.body?.let { SofascoreExplore.parseTransfers(it, "transfersIn") }.orEmpty() }
+
+                val base = headerDef.await() ?: return@coroutineScope null
+                val leaguePair = standSeasonDef.await()
+                val standings = if (leaguePair != null) {
+                    getStandings(leaguePair.first, leaguePair.second)
+                } else emptyList()
+
+                base.copy(
+                    tournaments = tournsDef.await(),
+                    squad = squadDef.await(),
+                    upcomingMatches = nextDef.await().take(15),
+                    recentMatches = lastDef.await().sortedByDescending { it.kickoffUtc ?: 0L }.take(15),
+                    standings = standings,
+                    transfers = transfersDef.await().take(16)
+                )
+            }
+            if (profile != null) {
+                teamProfileCache[teamId] = CachedEntry(System.currentTimeMillis(), profile)
+                return@withContext profile
+            }
+            cached?.value
+        }
+
+    /**
+     * Loads full Player profile: bio, market value, 6-axis attribute overview, career/season
+     * statistics, recent match ratings, and transfer history in parallel.
+     */
+    suspend fun getPlayerProfile(playerId: Long, force: Boolean = false): SofascorePlayerProfile? =
+        withContext(Dispatchers.IO) {
+            if (playerId <= 0L) return@withContext null
+            val now = System.currentTimeMillis()
+            val cached = playerProfileCache[playerId]
+            if (!force && cached != null && now - cached.fetchedAtMs < DETAIL_STATIC_TTL_MS) {
+                return@withContext cached.value
+            }
+            if (!isAvailable) return@withContext cached?.value
+            val profile = coroutineScope {
+                val bioDef = async { fetchJson("$BASE_URL/player/$playerId")?.body?.let(SofascoreExplore::parsePlayerBio) }
+                val attrDef = async { fetchJson("$BASE_URL/player/$playerId/attribute-overview-extended")?.body?.let(SofascoreExplore::parsePlayerAttributes) }
+                val statsDef = async { fetchJson("$BASE_URL/player/$playerId/statistics")?.body?.let(SofascoreExplore::parsePlayerCareerStats).orEmpty() }
+                val recentDef = async { fetchJson("$BASE_URL/player/$playerId/events/last/0")?.body?.let(SofascoreExplore::parsePlayerRecentMatches).orEmpty() }
+                val transfersDef = async { fetchJson("$BASE_URL/player/$playerId/transfer-history")?.body?.let { SofascoreExplore.parseTransfers(it, "transferHistory") }.orEmpty() }
+
+                val base = bioDef.await() ?: return@coroutineScope null
+                base.copy(
+                    attributes = attrDef.await(),
+                    seasonStats = statsDef.await(),
+                    recentMatches = recentDef.await(),
+                    transfers = transfersDef.await()
+                )
+            }
+            if (profile != null) {
+                playerProfileCache[playerId] = CachedEntry(System.currentTimeMillis(), profile)
+                return@withContext profile
+            }
+            cached?.value
+        }
+
+    /**
+     * Loads full Championship / Unique Tournament hub: reigning & record champions, all seasons,
+     * selected season standings, top players/scorers/assists, upcoming & recent matches, and past winners.
+     */
+    suspend fun getTournamentProfile(
+        uniqueTournamentId: Long,
+        seasonId: Long? = null,
+        force: Boolean = false
+    ): SofascoreTournamentProfile? = withContext(Dispatchers.IO) {
+        if (uniqueTournamentId <= 0L) return@withContext null
+        val cacheKey = "$uniqueTournamentId:${seasonId ?: "latest"}"
+        val now = System.currentTimeMillis()
+        val cached = tournamentProfileCache[cacheKey]
+        if (!force && cached != null && now - cached.fetchedAtMs < DETAIL_STATIC_TTL_MS) {
+            return@withContext cached.value
+        }
+        if (!isAvailable) return@withContext cached?.value
+
+        val profile = coroutineScope {
+            val headerDef = async { fetchJson("$BASE_URL/unique-tournament/$uniqueTournamentId")?.body?.let(SofascoreExplore::parseTournamentHeader) }
+            val seasonsDef = async { fetchJson("$BASE_URL/unique-tournament/$uniqueTournamentId/seasons")?.body?.let(SofascoreExplore::parseTournamentSeasons).orEmpty() }
+            val winnersDef = async { fetchJson("$BASE_URL/unique-tournament/$uniqueTournamentId/winners")?.body?.let(SofascoreExplore::parseTournamentWinners).orEmpty() }
+
+            val base = headerDef.await() ?: return@coroutineScope null
+            val seasons = seasonsDef.await()
+            val chosenSeason = if (seasonId != null) {
+                seasons.firstOrNull { it.id == seasonId } ?: seasons.firstOrNull()
+            } else {
+                seasons.firstOrNull()
+            }
+
+            if (chosenSeason == null) {
+                return@coroutineScope base.copy(
+                    seasons = seasons,
+                    pastWinners = winnersDef.await()
+                )
+            }
+
+            val sid = chosenSeason.id
+            val standingsDef = async { getStandings(uniqueTournamentId, sid) }
+            val topPlayersDef = async {
+                fetchJson("$BASE_URL/unique-tournament/$uniqueTournamentId/season/$sid/top-players/overall")?.body
+                    ?.let(SofascoreExplore::parseTournamentTopPlayers) ?: SofascoreTopPlayersBundle()
+            }
+            val nextEventsDef = async {
+                fetchJson("$BASE_URL/unique-tournament/$uniqueTournamentId/season/$sid/events/next/0")?.body
+                    ?.let(SofascoreMatcher::parseEventsList).orEmpty()
+            }
+            val lastEventsDef = async {
+                fetchJson("$BASE_URL/unique-tournament/$uniqueTournamentId/season/$sid/events/last/0")?.body
+                    ?.let(SofascoreMatcher::parseEventsList).orEmpty()
+            }
+
+            base.copy(
+                seasons = seasons,
+                activeSeason = chosenSeason,
+                standings = standingsDef.await(),
+                topPlayers = topPlayersDef.await(),
+                upcomingMatches = nextEventsDef.await().take(20),
+                recentMatches = lastEventsDef.await().sortedByDescending { it.kickoffUtc ?: 0L }.take(20),
+                pastWinners = winnersDef.await().take(30)
+            )
+        }
+
+        if (profile != null) {
+            tournamentProfileCache[cacheKey] = CachedEntry(System.currentTimeMillis(), profile)
+            if (seasonId == null && profile.activeSeason != null) {
+                tournamentProfileCache["$uniqueTournamentId:${profile.activeSeason.id}"] =
+                    CachedEntry(System.currentTimeMillis(), profile)
+            }
+            return@withContext profile
+        }
+        cached?.value
     }
 
     private suspend fun getStandings(uniqueTournamentId: Long, seasonId: Long): List<SofascoreStandingsTable> {

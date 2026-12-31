@@ -8,18 +8,19 @@ import subprocess
 import time
 import zipfile
 
-VERSION_NAME = "0.6.16"
-VERSION_CODE = 20
+VERSION_NAME = "0.7.0"
+VERSION_CODE = 21
 RUNTIME_VERSION = 1
 TAG = f"v{VERSION_NAME}-desktop"
 NOTES_EN = (
-    "Adds Sofascore 4-tab Match Center (events, lineups, period stats, and league standings), "
-    "FootArchives full-match Replays tab with native libmpv HD MP4 playback & 360+ archived seasons, "
-    "and full-duration VOD timeline seeking."
+    "Redesigned Stadium Broadcast UI with Yesterday/Today/Tomorrow match windows, Sofascore Explore hub "
+    "(search & inspect Clubs, Players with 6-axis attribute radar & career stats, and Championships with standings & past champions), "
+    "and zero-lag Drama Live multi-category channel browsing."
 )
 NOTES_AR = (
-    "إضافة مركز المباريات عبر Sofascore (الأحداث، التشكيلة، الإحصائيات والترتيب)، "
-    "وتبويب الأرشيف لإعادة المباريات الكاملة عبر FootArchives مع تشغيل MP4 المباشر عبر libmpv وأكثر من 360 موسماً وبطولة."
+    "تصميم جديد مع تصفح مباريات أمس واليوم وغداً، وإضافة قسم استكشف عبر Sofascore "
+    "(البحث عن الأندية واللاعبين مع رادار القدرات وإحصائيات المسيرة، والبطولات والترتيب وسجل الأبطال)، "
+    "وتصفح جميع فئات قنوات Drama Live والبحث بسرعة فائقة بدون تهنيج."
 )
 
 

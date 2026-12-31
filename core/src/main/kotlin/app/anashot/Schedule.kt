@@ -4,7 +4,7 @@ import app.anashot.api.Match
 import app.anashot.api.Status
 import java.util.Locale
 
-enum class FeedFilter { ALL, CHANNELS, LIVE, UPCOMING, REPLAYS }
+enum class FeedFilter { ALL, LIVE, UPCOMING, FINISHED, CHANNELS, EXPLORE, REPLAYS }
 
 data class WebBroadcast(val providerName: String, val url: String)
 
@@ -50,13 +50,17 @@ data class Fixture(
 
 fun List<Fixture>.visible(filter: FeedFilter) = filter {
     when (filter) {
-        FeedFilter.CHANNELS, FeedFilter.REPLAYS -> false
+        FeedFilter.CHANNELS, FeedFilter.EXPLORE, FeedFilter.REPLAYS -> false
         FeedFilter.ALL -> it.live || it.match.status == Status.SCHEDULED
         FeedFilter.LIVE -> it.live
         FeedFilter.UPCOMING -> it.match.status == Status.SCHEDULED
+        FeedFilter.FINISHED -> it.match.status == Status.FINISHED
     }
 }.sortedWith(
     compareByDescending<Fixture> { it.live }
         .thenByDescending { it.broadcasts.isNotEmpty() }
-        .thenBy { it.match.kickoffUtc ?: Long.MAX_VALUE }
+        .thenBy {
+            if (filter == FeedFilter.FINISHED) -(it.match.kickoffUtc ?: 0L)
+            else it.match.kickoffUtc ?: Long.MAX_VALUE
+        }
 )

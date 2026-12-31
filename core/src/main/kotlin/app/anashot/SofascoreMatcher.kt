@@ -1366,13 +1366,15 @@ object SofascoreMatcher {
         events: List<SofascoreEvent>,
         providerFixtures: List<Fixture>,
         window: WindowUtc,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        includeFinished: Boolean = false
     ): List<Fixture> {
         if (events.isEmpty()) return emptyList()
         val inWindow = events.filter { ev ->
             when (ev.status) {
                 Status.LIVE, Status.BREAK -> ev.kickoffUtc?.let { it in (window.start - 86_400_000L) until window.end } ?: true
                 Status.SCHEDULED -> ev.kickoffUtc?.let { it in window.start until window.end } ?: false
+                Status.FINISHED -> includeFinished && (ev.kickoffUtc?.let { it in window.start until window.end } ?: false)
                 else -> false
             }
         }
@@ -1465,9 +1467,16 @@ object SofascoreMatcher {
         sofascoreEvents: List<SofascoreEvent>,
         preferredSourceId: String,
         window: WindowUtc,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        includeFinished: Boolean = false
     ): ScheduleSelection {
-        val sofaSchedule = buildSofascoreSchedule(sofascoreEvents, enrichedProviderFixtures, window, nowMs)
+        val sofaSchedule = buildSofascoreSchedule(
+            events = sofascoreEvents,
+            providerFixtures = enrichedProviderFixtures,
+            window = window,
+            nowMs = nowMs,
+            includeFinished = includeFinished
+        )
         if (preferredSourceId == SOFASCORE_SCHEDULE_ID) {
             if (sofaSchedule.isNotEmpty()) {
                 return ScheduleSelection(sofaSchedule, activeProviderId = SOFASCORE_SCHEDULE_ID, fellBack = false)

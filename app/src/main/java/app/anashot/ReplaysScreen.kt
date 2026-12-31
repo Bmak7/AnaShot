@@ -15,6 +15,9 @@ import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -85,7 +88,7 @@ internal fun ReplaysScreen(
     val metrics = LocalWindowMetrics.current
     val sidePad = metrics.horizontalPadding
     val scope = rememberCoroutineScope()
-    val scroll = rememberScrollState()
+    val listState = rememberLazyListState()
 
     var selectedCompId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedExactLabel by rememberSaveable { mutableStateOf<String?>(null) }
@@ -167,7 +170,7 @@ internal fun ReplaysScreen(
             if (posts.isEmpty()) loadError = true
         }
         loading = false
-        runCatching { scroll.scrollTo(0) }
+        runCatching { listState.scrollToItem(0) }
     }
 
     fun loadMore() {
@@ -315,105 +318,130 @@ internal fun ReplaysScreen(
                 }
             }
 
-            // 3. Main Scrollable Replay Feed
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .verticalScroll(scroll)
-                    .padding(horizontal = sidePad, vertical = 8.dp)
-                    .padding(bottom = bottomPadding),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                when {
-                    loading && posts.isEmpty() -> ReplaysShimmerGrid(metrics)
+            // 3. Virtualized Main Scrollable Replay Feed (LazyColumn for 120fps scrolling)
+            when {
+                loading && posts.isEmpty() -> {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = sidePad, vertical = 8.dp)
+                            .padding(bottom = bottomPadding)
+                    ) {
+                        ReplaysShimmerGrid(metrics)
+                    }
+                }
 
-                    posts.isEmpty() -> EmptyReplaysState(
-                        isError = loadError,
-                        searching = debouncedQuery.isNotEmpty(),
-                        filtered = selectedCompId != null || selectedExactLabel != null,
-                        onReset = {
-                            selectedCompId = null
-                            selectedExactLabel = null
-                        },
-                        onRetry = { localRetry++ }
-                    )
+                posts.isEmpty() -> {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = sidePad, vertical = 8.dp)
+                            .padding(bottom = bottomPadding),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        EmptyReplaysState(
+                            isError = loadError,
+                            searching = debouncedQuery.isNotEmpty(),
+                            filtered = selectedCompId != null || selectedExactLabel != null,
+                            onReset = {
+                                selectedCompId = null
+                                selectedExactLabel = null
+                            },
+                            onRetry = { localRetry++ }
+                        )
+                    }
+                }
 
-                    else -> {
-                        val showHero = debouncedQuery.isEmpty() && posts.isNotEmpty()
-                        val heroPost = if (showHero) {
-                            posts.firstOrNull { it.hasNativeCapableMedia } ?: posts.first()
-                        } else null
+                else -> {
+                    val showHero = debouncedQuery.isEmpty() && posts.isNotEmpty()
+                    val heroPost = remember(posts, showHero) {
+                        if (showHero) posts.firstOrNull { it.hasNativeCapableMedia } ?: posts.first()
+                        else null
+                    }
+                    val gridPosts = remember(posts, heroPost?.id) {
+                        if (heroPost != null) posts.filterNot { it.id == heroPost.id } else posts
+                    }
+                    val cols = when {
+                        metrics.isTv -> 3
+                        metrics.widthDp >= 1060 -> 3
+                        metrics.isTabletOrWide -> 2
+                        else -> 1
+                    }
+                    val chunkedRows = remember(gridPosts, cols) { gridPosts.chunked(cols) }
 
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = sidePad,
+                            end = sidePad,
+                            top = 8.dp,
+                            bottom = bottomPadding
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(if (tv) 18.dp else 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         if (heroPost != null) {
-                            ReplayHeroCard(
-                                post = heroPost,
-                                sofaEvents = sofaEvents,
-                                onClick = { activePickerPost = heroPost }
-                            )
-                            Spacer(Modifier.height(18.dp))
+                            item(key = "hero:${heroPost.id}", contentType = "hero") {
+                                ReplayHeroCard(
+                                    post = heroPost,
+                                    sofaEvents = sofaEvents,
+                                    onClick = { activePickerPost = heroPost }
+                                )
+                            }
                         }
 
-                        val gridPosts = if (heroPost != null) {
-                            posts.filterNot { it.id == heroPost.id }
-                        } else {
-                            posts
-                        }
-
-                        val cols = when {
-                            metrics.isTv -> 3
-                            metrics.widthDp >= 1060 -> 3
-                            metrics.isTabletOrWide -> 2
-                            else -> 1
-                        }
-
-                        if (gridPosts.isNotEmpty()) {
-                            Column(
-                                Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(if (tv) 18.dp else 14.dp)
-                            ) {
-                                gridPosts.chunked(cols).forEach { rowPosts ->
-                                    if (cols == 1) {
-                                        ReplayCompactCard(
-                                            post = rowPosts.first(),
+                        items(
+                            items = chunkedRows,
+                            key = { row -> "row:${row.first().id}" },
+                            contentType = { if (cols == 1) "compact_row" else "poster_row" }
+                        ) { rowPosts ->
+                            if (cols == 1) {
+                                ReplayCompactCard(
+                                    post = rowPosts.first(),
+                                    sofaEvents = sofaEvents,
+                                    onClick = { activePickerPost = rowPosts.first() }
+                                )
+                            } else {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(if (tv) 18.dp else 14.dp)
+                                ) {
+                                    rowPosts.forEach { item ->
+                                        ReplayPosterGridCard(
+                                            post = item,
                                             sofaEvents = sofaEvents,
-                                            onClick = { activePickerPost = rowPosts.first() }
+                                            modifier = Modifier.weight(1f),
+                                            onClick = { activePickerPost = item }
                                         )
-                                    } else {
-                                        Row(
-                                            Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(if (tv) 18.dp else 14.dp)
-                                        ) {
-                                            rowPosts.forEach { item ->
-                                                ReplayPosterGridCard(
-                                                    post = item,
-                                                    sofaEvents = sofaEvents,
-                                                    modifier = Modifier.weight(1f),
-                                                    onClick = { activePickerPost = item }
-                                                )
-                                            }
-                                            repeat(cols - rowPosts.size) {
-                                                Spacer(Modifier.weight(1f))
-                                            }
-                                        }
+                                    }
+                                    repeat(cols - rowPosts.size) {
+                                        Spacer(Modifier.weight(1f))
                                     }
                                 }
                             }
                         }
 
                         if (nextStartIndex != null) {
-                            Spacer(Modifier.height(22.dp))
-                            if (loadingMore) {
-                                CircularProgressIndicator(
-                                    color = Lime,
-                                    strokeWidth = 2.5.dp,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            } else {
-                                Action(
-                                    text = tr("Load more matches", "عرض المزيد من المباريات"),
-                                    icon = { Icon(Icons.Default.ExpandMore, null, Modifier.size(19.dp), tint = it) },
-                                    onClick = ::loadMore
-                                )
+                            item(key = "load_more", contentType = "load_more") {
+                                Box(
+                                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (loadingMore) {
+                                        CircularProgressIndicator(
+                                            color = Lime,
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                    } else {
+                                        Action(
+                                            text = tr("Load more matches", "عرض المزيد من المباريات"),
+                                            icon = { Icon(Icons.Default.ExpandMore, null, Modifier.size(19.dp), tint = it) },
+                                            onClick = ::loadMore
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

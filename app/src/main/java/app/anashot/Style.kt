@@ -37,19 +37,19 @@ import coil.compose.SubcomposeAsyncImageContent
 import coil.request.ImageRequest
 import java.util.Locale
 
-// Stadium Broadcast Dark Palette
-internal val Navy = Color(0xFF060A10)
-internal val NavyElevated = Color(0xFF0B111B)
-internal val Panel = Color(0xFF101826)
-internal val PanelAlt = Color(0xFF162133)
-internal val PanelHigh = Color(0xFF1E2D44)
-internal val GlassSurface = Color(0xE00D1522)
-internal val White = Color(0xFFF6F9FE)
-internal val Muted = Color(0xFF9DB0C9)
-internal val Dim = Color(0xFF667892)
-internal val Lime = Color(0xFFC2FF52)
+// Stadium Broadcast OS Dark Palette (Carbon Obsidian + Pitch Lime + Electric Sky)
+internal val Navy = Color(0xFF05080F)
+internal val NavyElevated = Color(0xFF0A101A)
+internal val Panel = Color(0xFF0F1724)
+internal val PanelAlt = Color(0xFF152032)
+internal val PanelHigh = Color(0xFF1D2C44)
+internal val GlassSurface = Color(0xE80B121E)
+internal val White = Color(0xFFF7FAFF)
+internal val Muted = Color(0xFF9AB0CC)
+internal val Dim = Color(0xFF647792)
+internal val Lime = Color(0xFFC4FF4D)
 internal val Coral = Color(0xFFFF4769)
-internal val Gold = Color(0xFFF5A623)
+internal val Gold = Color(0xFFF7B23B)
 internal val Sky = Color(0xFF38BDF8)
 internal val Pill = RoundedCornerShape(50)
 
@@ -472,65 +472,11 @@ internal fun TeamCrest(
     }
 }
 
-private enum class LogoPlate { DARK, LIGHT, NONE }
-
-private fun detectLogoPlate(drawable: android.graphics.drawable.Drawable): LogoPlate {
-    return runCatching {
-        val sampleSize = 20
-        val savedBounds = drawable.copyBounds()
-        val bmp = android.graphics.Bitmap.createBitmap(
-            sampleSize,
-            sampleSize,
-            android.graphics.Bitmap.Config.ARGB_8888
-        )
-        try {
-            val canvas = android.graphics.Canvas(bmp)
-            drawable.setBounds(0, 0, sampleSize, sampleSize)
-            drawable.draw(canvas)
-            var transparentCount = 0
-            var visibleCount = 0
-            var brightWhiteCount = 0
-            var lumSum = 0.0
-            for (y in 0 until sampleSize) {
-                for (x in 0 until sampleSize) {
-                    val c = bmp.getPixel(x, y)
-                    val a = (c ushr 24) and 0xFF
-                    if (a < 100) {
-                        transparentCount++
-                        continue
-                    }
-                    val r = ((c ushr 16) and 0xFF) / 255.0
-                    val g = ((c ushr 8) and 0xFF) / 255.0
-                    val b = (c and 0xFF) / 255.0
-                    val lum = 0.299 * r + 0.587 * g + 0.114 * b
-                    lumSum += lum
-                    if (lum >= 0.80) brightWhiteCount++
-                    visibleCount++
-                }
-            }
-            val total = sampleSize * sampleSize
-            if (visibleCount == 0) return@runCatching LogoPlate.DARK
-            if (transparentCount < total * 0.08) {
-                val corner = bmp.getPixel(1, 1)
-                val ca = (corner ushr 24) and 0xFF
-                if (ca < 100) return@runCatching LogoPlate.DARK
-                val cr = ((corner ushr 16) and 0xFF) / 255.0
-                val cg = ((corner ushr 8) and 0xFF) / 255.0
-                val cb = (corner and 0xFF) / 255.0
-                val cLum = 0.299 * cr + 0.587 * cg + 0.114 * cb
-                return@runCatching if (cLum >= 0.72) LogoPlate.LIGHT else LogoPlate.NONE
-            }
-            val whiteRatio = brightWhiteCount.toDouble() / visibleCount
-            val avgLum = lumSum / visibleCount
-            if (whiteRatio >= 0.12 || avgLum >= 0.45) LogoPlate.DARK else LogoPlate.LIGHT
-        } finally {
-            drawable.bounds = savedBounds
-            bmp.recycle()
-        }
-    }.getOrDefault(LogoPlate.DARK)
-}
-
-/** Loads a TV channel logo filling its rounded tile tightly with smart contrast backing. */
+/**
+ * GPU hardware-accelerated TV channel logo tile with zero main-thread bitmap pixel scanning.
+ * Uses a balanced mid-slate glass plate so both light and dark channel logos contrast crisply
+ * while scrolling thousands of Drama Live / IPTV channels at 120fps.
+ */
 @Composable
 internal fun ChannelLogo(
     imageUrl: String?,
@@ -539,9 +485,11 @@ internal fun ChannelLogo(
     modifier: Modifier = Modifier
 ) {
     val cleanUrl = imageUrl?.trim()?.takeIf { it.startsWith("http") }
-    val monogram = name.split(" ").filter { it.isNotBlank() }.take(2)
-        .mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").ifBlank { "TV" }
-    val shape = RoundedCornerShape(12.dp)
+    val monogram = remember(name) {
+        name.split(" ").filter { it.isNotBlank() }.take(2)
+            .mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").ifBlank { "TV" }
+    }
+    val shape = RoundedCornerShape(13.dp)
 
     @Composable
     fun Fallback() {
@@ -572,50 +520,120 @@ internal fun ChannelLogo(
     val request = remember(cleanUrl) {
         ImageRequest.Builder(context)
             .data(cleanUrl)
+            .memoryCacheKey(cleanUrl)
+            .diskCacheKey(cleanUrl)
             .addHeader("User-Agent", "okhttp/4.12.0")
-            .allowHardware(false)
-            .crossfade(true)
+            .allowHardware(true)
+            .crossfade(false)
             .build()
-    }
-    var plate by remember(cleanUrl) { mutableStateOf(LogoPlate.DARK) }
-    var loaded by remember(cleanUrl) { mutableStateOf(false) }
-    val plateColor = when {
-        !loaded -> PanelAlt
-        plate == LogoPlate.LIGHT -> Color(0xFFF4F6FA)
-        plate == LogoPlate.NONE -> Color.Transparent
-        else -> PanelAlt
-    }
-    val innerPad = when {
-        !loaded -> 3.dp
-        plate == LogoPlate.NONE -> 0.dp
-        else -> 1.5.dp
     }
     Box(
         modifier
             .size(size)
             .clip(shape)
-            .background(plateColor)
-            .border(1.dp, White.copy(alpha = if (loaded && plate == LogoPlate.LIGHT) 0.18f else 0.09f), shape)
-            .padding(innerPad),
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF1E2B40), Color(0xFF141E2E))
+                )
+            )
+            .border(1.dp, White.copy(alpha = 0.12f), shape)
+            .padding(3.dp),
         contentAlignment = Alignment.Center
     ) {
         SubcomposeAsyncImage(
             model = request,
             contentDescription = name,
             contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize(),
-            onState = { state ->
-                if (state is AsyncImagePainter.State.Success) {
-                    plate = detectLogoPlate(state.result.drawable)
-                    loaded = true
-                } else {
-                    loaded = false
-                }
-            }
+            modifier = Modifier.fillMaxSize()
         ) {
             when (painter.state) {
                 is AsyncImagePainter.State.Success -> SubcomposeAsyncImageContent()
                 else -> Fallback()
+            }
+        }
+    }
+}
+
+/** GPU-accelerated circular player portrait with jersey/monogram fallback. */
+@Composable
+internal fun PlayerPortrait(
+    imageUrl: String?,
+    name: String,
+    diameter: Dp,
+    badgeText: String? = null,
+    modifier: Modifier = Modifier
+) {
+    val cleanUrl = imageUrl?.trim()?.takeIf { it.startsWith("http") }
+    val initials = remember(name) {
+        name.split(" ").filter { it.isNotBlank() }.take(2)
+            .mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").ifBlank { "P" }
+    }
+    val context = LocalContext.current
+    val request = remember(cleanUrl) {
+        cleanUrl?.let {
+            ImageRequest.Builder(context)
+                .data(it)
+                .memoryCacheKey(it)
+                .diskCacheKey(it)
+                .addHeader("User-Agent", "okhttp/4.12.0")
+                .allowHardware(true)
+                .crossfade(true)
+                .build()
+        }
+    }
+    Box(modifier.size(diameter), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(PanelHigh, PanelAlt)
+                    )
+                )
+                .border(1.dp, White.copy(alpha = 0.14f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (request == null) {
+                Text(
+                    initials,
+                    color = Lime,
+                    fontSize = (diameter.value * 0.32f).sp,
+                    fontWeight = FontWeight.Black
+                )
+            } else {
+                SubcomposeAsyncImage(
+                    model = request,
+                    contentDescription = name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    when (painter.state) {
+                        is AsyncImagePainter.State.Success -> SubcomposeAsyncImageContent()
+                        else -> Text(
+                            initials,
+                            color = Lime,
+                            fontSize = (diameter.value * 0.32f).sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                }
+            }
+        }
+        if (!badgeText.isNullOrBlank()) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .background(NavyElevated, Pill)
+                    .border(1.dp, Lime.copy(alpha = 0.55f), Pill)
+                    .padding(horizontal = 4.5.dp, vertical = 1.dp)
+            ) {
+                Text(
+                    badgeText,
+                    color = Lime,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Black
+                )
             }
         }
     }

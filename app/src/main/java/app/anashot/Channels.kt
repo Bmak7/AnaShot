@@ -38,6 +38,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.anashot.api.ChannelProvider
+import app.anashot.api.ChannelsOnly
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 internal const val DRAMA_LIVE = "dramalive"
@@ -46,7 +50,8 @@ internal fun providerDisplayOrder(id: String): Int = when (id) {
     "yacine" -> 0
     "oscar" -> 1
     "genraltv" -> 2
-    else -> 3
+    DRAMA_LIVE -> 3
+    else -> 4
 }
 
 private data class ChannelSectionData(
@@ -57,6 +62,17 @@ private data class ChannelSectionData(
     val fixedSubtitle: String? = null,
     val directPreferredPlay: Boolean = false
 )
+
+private data class ComputedChannelsView(
+    val ready: Boolean = false,
+    val onAirItems: List<OnAirChannel> = emptyList(),
+    val providerCategories: List<Pair<String, Int>> = emptyList(),
+    val sections: List<ChannelSectionData> = emptyList(),
+    val searched: List<AggregatedChannel> = emptyList()
+) {
+    val hasAnyContent: Boolean
+        get() = onAirItems.isNotEmpty() || sections.isNotEmpty() || searched.isNotEmpty()
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,10 +102,9 @@ internal fun Channels(
     val sidePad = metrics.horizontalPadding
     val cardWidth = metrics.channelRailCardWidth
 
-    // Default to grid layout on Expanded Tablets for dense multi-column browsing; user can toggle anytime.
     var preferGrid by rememberSaveable(metrics.isExpanded) { mutableStateOf(metrics.isExpanded) }
+    var selectedSubCategory by rememberSaveable(selectedFilter) { mutableStateOf<String?>(null) }
 
-    // Guard against a disabled provider staying selected in the filter bar
     val effectiveFilter = when (selectedFilter) {
         is ChannelFilter.Provider -> if (sources.any { it.entry.id == selectedFilter.id }) selectedFilter else ChannelFilter.BeinSports
         else -> selectedFilter
@@ -97,88 +112,20 @@ internal fun Channels(
 
     val drama = sources.firstOrNull { it.entry.id == DRAMA_LIVE }
     val dramaSelected = effectiveFilter == ChannelFilter.Provider(DRAMA_LIVE)
-    val allStations = remember(channelResults, sources) {
-        sources.flatMap { channelResults[it.entry.id].orEmpty() }
-    }
-    val allSportsStations = remember(allStations) {
-        allStations.filter { isSportsChannel(it.channel.group, it.channel.name) }
-    }
 
-    val liveKeys = remember(liveFixtures) { liveChannelKeySet(liveFixtures) }
-    val searching = searchQuery.isNotBlank()
-
-    val onAirItems = remember(liveFixtures, allStations, effectiveFilter, searchQuery) {
-        buildOnAirItems(liveFixtures, allStations, effectiveFilter, searchQuery)
-    }
-
-    val beinRails = remember(sources, allSportsStations, liveKeys, searching, effectiveFilter) {
-        if (!searching && effectiveFilter == ChannelFilter.BeinSports) {
-            buildBeinProviderRails(sources, allSportsStations, liveKeys, "")
+    // Debounce search slightly so typing never triggers back-to-back channel rebuilds
+    var debouncedSearch by remember { mutableStateOf(searchQuery.trim()) }
+    LaunchedEffect(searchQuery) {
+        val trimmed = searchQuery.trim()
+        if (trimmed.isEmpty()) {
+            debouncedSearch = ""
         } else {
-            emptyList()
+            delay(140L)
+            debouncedSearch = trimmed
         }
     }
+    val searching = debouncedSearch.isNotEmpty()
 
-    val algeriaRails = remember(sources, allStations, liveKeys, searching, effectiveFilter) {
-        if (!searching && effectiveFilter == ChannelFilter.Algeria) {
-            buildAlgeriaProviderRails(sources, allStations, liveKeys, "")
-        } else {
-            emptyList()
-        }
-    }
-
-    val aggregated = remember(allStations, allSportsStations, effectiveFilter, liveKeys, searching) {
-        if (searching) {
-            when (effectiveFilter) {
-                is ChannelFilter.Provider -> {
-                    val ownAll = allStations.filter { it.source.entry.id == effectiveFilter.id }
-                    aggregateChannels(ownAll, allStations, liveKeys, preferredProviderId = effectiveFilter.id)
-                }
-                ChannelFilter.BeinSports -> {
-                    val bein = allSportsStations.filter { it.isBein }
-                    aggregateChannels(bein, allSportsStations, liveKeys)
-                }
-                ChannelFilter.Algeria -> {
-                    val dz = allStations.filter { it.isAlgeria }
-                    aggregateChannels(dz, allStations, liveKeys)
-                }
-            }
-        } else {
-            when (effectiveFilter) {
-                ChannelFilter.BeinSports, ChannelFilter.Algeria -> emptyList()
-                is ChannelFilter.Provider -> {
-                    val own = allSportsStations.filter { it.source.entry.id == effectiveFilter.id }
-                    aggregateChannels(own, allSportsStations, liveKeys, preferredProviderId = effectiveFilter.id)
-                }
-            }
-        }
-    }
-
-    val searched = remember(aggregated, searchQuery) {
-        val q = normalizedToken(searchQuery)
-        if (q.isEmpty()) aggregated
-        else aggregated.filter { ch ->
-            normalizedToken(ch.name).contains(q) ||
-                normalizedToken(ch.group).contains(q) ||
-                ch.sourceNames.any { normalizedToken(it).contains(q) }
-        }
-    }
-
-    val groupedSections = remember(searched) {
-        searched.groupBy { it.group }.entries
-            .sortedWith(
-                compareBy<Map.Entry<String, List<AggregatedChannel>>> { groupPriority(it.key) }
-                    .thenBy { it.key.lowercase() }
-            )
-            .map { it.key to it.value }
-    }
-
-    val failedSources = remember(channelResults, sources) {
-        sources.filter { it.entry.id != DRAMA_LIVE && channelResults.containsKey(it.entry.id) && channelResults[it.entry.id] == null }
-            .map { it.entry.name }
-    }
-
-    // Match pinned channels reliably by normalized matchKey (and support any legacy full-key entries)
     val normalizedPinnedSet = remember(pinnedKeys) {
         pinnedKeys.map { raw ->
             val parts = raw.split(':')
@@ -194,93 +141,178 @@ internal fun Channels(
         else onTogglePin(ch.matchKey)
     }
 
-    val pinnedChannels = remember(allStations, normalizedPinnedSet, liveKeys, searching) {
-        if (searching || normalizedPinnedSet.isEmpty()) emptyList()
-        else {
-            val matching = allStations.filter { it.normalizedKey in normalizedPinnedSet }
-            if (matching.isEmpty()) emptyList()
-            else aggregateChannels(matching, allStations, liveKeys)
-        }
-    }
-
-    val hasAnyContent = pinnedChannels.isNotEmpty() || onAirItems.isNotEmpty() ||
-        beinRails.isNotEmpty() || algeriaRails.isNotEmpty() || searched.isNotEmpty()
-
-    val loadingProviders = remember(channelResults, sources) {
-        sources.filter { !channelResults.containsKey(it.entry.id) }
-    }
-
     val algeriaTitle = tr("Algeria", "الجزائر")
     val pinnedTitle = tr("Pinned", "المفضلة")
 
-    val sections = remember(
-        pinnedChannels,
+    // 100% Off-Main-Thread Channel Aggregation, Grouping & Search (Zero UI-Thread Lag for 2,000+ DramaLive channels!)
+    val snapshot by produceState(
+        initialValue = ComputedChannelsView(),
+        channelResults,
+        sources,
+        liveFixtures,
         effectiveFilter,
-        beinRails,
-        algeriaRails,
-        groupedSections,
-        pinnedTitle,
-        algeriaTitle
+        debouncedSearch,
+        normalizedPinnedSet,
+        selectedSubCategory,
+        algeriaTitle,
+        pinnedTitle
     ) {
-        buildList {
-            if (pinnedChannels.isNotEmpty()) {
-                add(
-                    ChannelSectionData(
-                        id = "pinned",
-                        title = pinnedTitle,
-                        accent = Gold,
-                        channels = pinnedChannels
-                    )
+        value = withContext(Dispatchers.Default) {
+            val allStations = sources.flatMap { channelResults[it.entry.id].orEmpty() }
+            if (allStations.isEmpty()) {
+                return@withContext ComputedChannelsView(ready = true)
+            }
+            val allByKey = indexStationsByKey(allStations)
+            val allSports = allStations.filter { it.isSports }
+            val sportsByKey = indexStationsByKey(allSports)
+            val liveKeys = liveChannelKeySet(liveFixtures)
+            val qNorm = normalizedToken(debouncedSearch)
+            val isSearching = qNorm.isNotEmpty()
+
+            val onAir = buildOnAirItems(liveFixtures, allStations, effectiveFilter, debouncedSearch)
+
+            if (isSearching) {
+                val basePool = when (effectiveFilter) {
+                    is ChannelFilter.Provider -> {
+                        val own = allStations.filter { it.source.entry.id == effectiveFilter.id && it.searchTokens.contains(qNorm) }
+                        aggregateChannels(
+                            visibleStations = own,
+                            allStations = allStations,
+                            liveChannelKeys = liveKeys,
+                            preferredProviderId = effectiveFilter.id,
+                            allByKeyOverride = allByKey,
+                            preserveNativeNonSportsGroups = true
+                        )
+                    }
+                    ChannelFilter.BeinSports -> {
+                        val bein = allSports.filter { it.isBein && it.searchTokens.contains(qNorm) }
+                        aggregateChannels(
+                            visibleStations = bein,
+                            allStations = allSports,
+                            liveChannelKeys = liveKeys,
+                            allByKeyOverride = sportsByKey
+                        )
+                    }
+                    ChannelFilter.Algeria -> {
+                        val dz = allStations.filter { it.isAlgeria && it.searchTokens.contains(qNorm) }
+                        aggregateChannels(
+                            visibleStations = dz,
+                            allStations = allStations,
+                            liveChannelKeys = liveKeys,
+                            allByKeyOverride = allByKey
+                        )
+                    }
+                }
+                return@withContext ComputedChannelsView(
+                    ready = true,
+                    onAirItems = onAir,
+                    searched = basePool
                 )
             }
+
+            val pinnedList = if (normalizedPinnedSet.isEmpty()) {
+                emptyList()
+            } else {
+                val matching = allStations.filter { it.normalizedKey in normalizedPinnedSet }
+                if (matching.isEmpty()) emptyList()
+                else aggregateChannels(matching, allStations, liveKeys, allByKeyOverride = allByKey)
+            }
+
+            val sectionsOut = mutableListOf<ChannelSectionData>()
+            if (pinnedList.isNotEmpty() && selectedSubCategory == null) {
+                sectionsOut += ChannelSectionData(
+                    id = "pinned",
+                    title = pinnedTitle,
+                    accent = Gold,
+                    channels = pinnedList
+                )
+            }
+
+            var providerCats: List<Pair<String, Int>> = emptyList()
+
             when (effectiveFilter) {
                 ChannelFilter.BeinSports -> {
-                    beinRails.forEach { rail ->
-                        add(
-                            ChannelSectionData(
-                                id = "bein:${rail.provider.entry.id}",
-                                title = "beIN SPORTS · ${rail.provider.entry.name}",
-                                accent = Lime,
-                                channels = rail.channels,
-                                fixedSubtitle = rail.provider.entry.name,
-                                directPreferredPlay = true
-                            )
+                    buildBeinProviderRails(sources, allSports, liveKeys, "").forEach { rail ->
+                        sectionsOut += ChannelSectionData(
+                            id = "bein:${rail.provider.entry.id}",
+                            title = "beIN SPORTS · ${rail.provider.entry.name}",
+                            accent = Lime,
+                            channels = rail.channels,
+                            fixedSubtitle = rail.provider.entry.name,
+                            directPreferredPlay = true
                         )
                     }
                 }
                 ChannelFilter.Algeria -> {
-                    algeriaRails.forEach { rail ->
-                        add(
-                            ChannelSectionData(
-                                id = "algeria:${rail.provider.entry.id}",
-                                title = "$algeriaTitle · ${rail.provider.entry.name}",
-                                accent = Lime,
-                                channels = rail.channels,
-                                fixedSubtitle = rail.provider.entry.name,
-                                directPreferredPlay = true
-                            )
+                    buildAlgeriaProviderRails(sources, allStations, liveKeys, "").forEach { rail ->
+                        sectionsOut += ChannelSectionData(
+                            id = "algeria:${rail.provider.entry.id}",
+                            title = "$algeriaTitle · ${rail.provider.entry.name}",
+                            accent = Lime,
+                            channels = rail.channels,
+                            fixedSubtitle = rail.provider.entry.name,
+                            directPreferredPlay = true
                         )
                     }
                 }
                 is ChannelFilter.Provider -> {
-                    groupedSections.forEach { (groupTitle, items) ->
-                        add(
-                            ChannelSectionData(
-                                id = "group:$groupTitle",
+                    val providerObj = sources.firstOrNull { it.entry.id == effectiveFilter.id }
+                    val showAllCategories = effectiveFilter.id == DRAMA_LIVE || providerObj?.provider is ChannelsOnly
+                    val ownStations = if (showAllCategories) {
+                        allStations.filter { it.source.entry.id == effectiveFilter.id }
+                    } else {
+                        allSports.filter { it.source.entry.id == effectiveFilter.id }
+                    }
+                    val agg = aggregateChannels(
+                        visibleStations = ownStations,
+                        allStations = if (showAllCategories) allStations else allSports,
+                        liveChannelKeys = liveKeys,
+                        preferredProviderId = effectiveFilter.id,
+                        allByKeyOverride = if (showAllCategories) allByKey else sportsByKey,
+                        preserveNativeNonSportsGroups = showAllCategories
+                    )
+                    val grouped = agg.groupBy { it.group }.entries
+                        .sortedWith(
+                            compareBy<Map.Entry<String, List<AggregatedChannel>>> { groupPriority(it.key) }
+                                .thenBy { it.key.lowercase() }
+                        )
+                    providerCats = grouped.map { it.key to it.value.size }
+                    val activeSub = selectedSubCategory?.takeIf { sub -> grouped.any { it.key == sub } }
+                    grouped.forEach { (groupTitle, items) ->
+                        if (activeSub == null || activeSub == groupTitle) {
+                            sectionsOut += ChannelSectionData(
+                                id = "group:${effectiveFilter.id}:$groupTitle",
                                 title = groupTitle,
-                                accent = if (groupPriority(groupTitle) == 0) Lime else White,
+                                accent = if (groupPriority(groupTitle) <= 2) Lime else White,
                                 channels = items
                             )
-                        )
+                        }
                     }
                 }
             }
+
+            ComputedChannelsView(
+                ready = true,
+                onAirItems = if (selectedSubCategory == null) onAir else emptyList(),
+                providerCategories = providerCats,
+                sections = sectionsOut,
+                searched = emptyList()
+            )
         }
     }
 
+    val failedSources = remember(channelResults, sources) {
+        sources.filter { it.entry.id != DRAMA_LIVE && channelResults.containsKey(it.entry.id) && channelResults[it.entry.id] == null }
+            .map { it.entry.name }
+    }
+    val loadingProviders = remember(channelResults, sources) {
+        sources.filter { !channelResults.containsKey(it.entry.id) }
+    }
+    val hasAnyContent = snapshot.hasAnyContent
+
     val bodyContent: @Composable () -> Unit = {
         Column(Modifier.fillMaxSize()) {
-            // Top Category & View Mode Bar
+            // 1. Top Provider & Curated Channel Ribbon
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -323,14 +355,48 @@ internal fun Channels(
                     ) { onSelectFilter(ChannelFilter.Algeria) }
                 }
 
-                if (!searching && hasAnyContent) {
+                if (!searching && (hasAnyContent || selectedSubCategory != null)) {
+                    val effectiveGrid = preferGrid || selectedSubCategory != null
                     IconOrb(
-                        icon = if (preferGrid) Icons.Default.ViewAgenda else Icons.Default.GridView,
-                        description = if (preferGrid) tr("Rail view", "عرض صفوف") else tr("Grid view", "عرض شبكي"),
+                        icon = if (effectiveGrid) Icons.Default.ViewAgenda else Icons.Default.GridView,
+                        description = if (effectiveGrid) tr("Rail view", "عرض صفوف") else tr("Grid view", "عرض شبكي"),
                         size = 36.dp,
-                        active = preferGrid,
-                        onClick = { preferGrid = !preferGrid }
+                        active = effectiveGrid,
+                        onClick = {
+                            if (selectedSubCategory != null) selectedSubCategory = null
+                            else preferGrid = !preferGrid
+                        }
                     )
+                }
+            }
+
+            // 2. Dynamic Category Sub-Ribbon for Drama Live & Multi-Group Providers
+            if (!searching && snapshot.providerCategories.size >= 2) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = sidePad, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    item(key = "subcat:all", contentType = "chip") {
+                        FilterChipPill(
+                            label = tr("All Categories", "كل الأقسام"),
+                            selected = selectedSubCategory == null,
+                            compact = true
+                        ) { selectedSubCategory = null }
+                    }
+                    items(
+                        items = snapshot.providerCategories,
+                        key = { "subcat:${it.first}" },
+                        contentType = { "chip" }
+                    ) { (catName, catCount) ->
+                        val isChosen = selectedSubCategory == catName
+                        FilterChipPill(
+                            label = "$catName ($catCount)",
+                            selected = isChosen,
+                            compact = true
+                        ) {
+                            selectedSubCategory = if (isChosen) null else catName
+                        }
+                    }
                 }
             }
 
@@ -352,7 +418,7 @@ internal fun Channels(
                         settings = settings, refresh = refresh, bottomPadding = bottomPadding
                     )
                 }
-                channelsLoading && !hasAnyContent -> {
+                (!snapshot.ready || channelsLoading) && !hasAnyContent -> {
                     ChannelsShimmer(sidePad = sidePad, cardWidth = cardWidth)
                 }
                 sources.isEmpty() || (!channelsLoading && !hasAnyContent) -> {
@@ -418,7 +484,11 @@ internal fun Channels(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(searched, key = { it.key }) { ch ->
+                        items(
+                            items = snapshot.searched,
+                            key = { it.key },
+                            contentType = { "channel_tile" }
+                        ) { ch ->
                             val subtitle = channelSubtitle(ch, effectiveFilter, searching = true)
                             ChannelStripCard(
                                 channel = ch,
@@ -431,13 +501,12 @@ internal fun Channels(
                                 onLongClick = { toggleChannelPin(ch) }
                             )
                         }
-                        item(span = { GridItemSpan(maxLineSpan) }) {
+                        item(span = { GridItemSpan(maxLineSpan) }, contentType = "spacer") {
                             Spacer(Modifier.height(8.dp))
                         }
                     }
                 }
-                preferGrid -> {
-                    // Multi-Column Sectioned Grid (ideal for Tablets, Foldables & power browsing on Phone/TV)
+                preferGrid || selectedSubCategory != null -> {
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = metrics.channelGridMinCell),
                         modifier = Modifier.fillMaxSize(),
@@ -450,8 +519,8 @@ internal fun Channels(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (onAirItems.isNotEmpty()) {
-                            item(key = "grid:on_air_header", span = { GridItemSpan(maxLineSpan) }) {
+                        if (snapshot.onAirItems.isNotEmpty()) {
+                            item(key = "grid:on_air_header", span = { GridItemSpan(maxLineSpan) }, contentType = "hdr") {
                                 Row(
                                     Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -465,25 +534,25 @@ internal fun Channels(
                                         FontWeight.Bold,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    Label(tr("${onAirItems.size} live", "${onAirItems.size} مباشر"), 11, Coral, FontWeight.Bold)
+                                    Label(tr("${snapshot.onAirItems.size} live", "${snapshot.onAirItems.size} مباشر"), 11, Coral, FontWeight.Bold)
                                 }
                             }
-                            items(onAirItems, key = { "grid:on_air:${it.key}" }) { item ->
+                            items(
+                                items = snapshot.onAirItems,
+                                key = { "grid:on_air:${it.key}" },
+                                contentType = { "on_air_tile" }
+                            ) { item ->
                                 OnAirCard(
                                     item = item,
                                     modifier = Modifier.fillMaxWidth(),
-                                    onClick = {
-                                        onTapOnAir(item, effectiveFilter, play, pickSource)
-                                    },
-                                    onLongClick = {
-                                        if (item.fixture.broadcasts.size > 1) pickSource(item.fixture)
-                                    }
+                                    onClick = { onTapOnAir(item, effectiveFilter, play, pickSource) },
+                                    onLongClick = { if (item.fixture.broadcasts.size > 1) pickSource(item.fixture) }
                                 )
                             }
                         }
 
-                        sections.forEach { section ->
-                            item(key = "grid:hdr:${section.id}", span = { GridItemSpan(maxLineSpan) }) {
+                        snapshot.sections.forEach { section ->
+                            item(key = "grid:hdr:${section.id}", span = { GridItemSpan(maxLineSpan) }, contentType = "hdr") {
                                 Row(
                                     Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -512,7 +581,11 @@ internal fun Channels(
                                     }
                                 }
                             }
-                            items(section.channels, key = { "grid:${section.id}:${it.key}" }) { ch ->
+                            items(
+                                items = section.channels,
+                                key = { "grid:${section.id}:${it.key}" },
+                                contentType = { "channel_tile" }
+                            ) { ch ->
                                 val sub = section.fixedSubtitle ?: if (section.id == "pinned") {
                                     channelSubtitle(ch, ChannelFilter.BeinSports, searching = true)
                                 } else {
@@ -539,7 +612,7 @@ internal fun Channels(
                             }
                         }
 
-                        item(span = { GridItemSpan(maxLineSpan) }) {
+                        item(span = { GridItemSpan(maxLineSpan) }, contentType = "spacer") {
                             Spacer(Modifier.height(8.dp))
                         }
                     }
@@ -548,12 +621,12 @@ internal fun Channels(
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(top = 8.dp, bottom = bottomPadding),
-                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
-                        if (onAirItems.isNotEmpty()) {
-                            item(key = "section:on_air") {
+                        if (snapshot.onAirItems.isNotEmpty()) {
+                            item(key = "section:on_air", contentType = "on_air_rail") {
                                 OnAirSection(
-                                    items = onAirItems,
+                                    items = snapshot.onAirItems,
                                     sidePad = sidePad,
                                     onTap = { item -> onTapOnAir(item, effectiveFilter, play, pickSource) },
                                     onLongTap = { item ->
@@ -563,7 +636,11 @@ internal fun Channels(
                             }
                         }
 
-                        items(sections, key = { "rail:${it.id}" }) { section ->
+                        items(
+                            items = snapshot.sections,
+                            key = { "rail:${it.id}" },
+                            contentType = { "channel_rail" }
+                        ) { section ->
                             ChannelGroupSection(
                                 title = section.title,
                                 count = section.channels.size,
@@ -595,7 +672,7 @@ internal fun Channels(
                         }
 
                         if (loadingProviders.isNotEmpty()) {
-                            item(key = "shimmer:loading_providers") {
+                            item(key = "shimmer:loading_providers", contentType = "shimmer") {
                                 ShimmerRail(sidePad = sidePad, cardWidth = cardWidth)
                             }
                         }
@@ -700,7 +777,7 @@ private fun OnAirSection(
             contentPadding = PaddingValues(horizontal = sidePad),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(items, key = { it.key }) { item ->
+            items(items, key = { it.key }, contentType = { "on_air_tile" }) { item ->
                 OnAirCard(
                     item = item,
                     modifier = Modifier.width(if (tv) 276.dp else 248.dp),
@@ -843,7 +920,11 @@ private fun ChannelGroupSection(
             contentPadding = PaddingValues(horizontal = sidePad),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(channels, key = { "$title:${it.key}" }) { ch ->
+            items(
+                items = channels,
+                key = { "$title:${it.key}" },
+                contentType = { "channel_tile" }
+            ) { ch ->
                 ChannelStripCard(
                     channel = ch,
                     subtitle = subtitleFor(ch),
@@ -868,16 +949,6 @@ private fun ChannelStripCard(
 ) {
     val tv = LocalTv.current
     val shape = RoundedCornerShape(16.dp)
-    val bestQuality = remember(channel.stations, channel.preferredProviderId) {
-        val pool = if (channel.preferredProviderId != null) {
-            channel.stations.filter { it.source.entry.id == channel.preferredProviderId }.ifEmpty { channel.stations }
-        } else {
-            channel.stations
-        }
-        pool.maxByOrNull { it.qualityRank }?.qualityLabel
-            ?: extractQualityLabel(channel.group)
-            ?: extractQualityLabel(channel.name)
-    }
     val borderColor = when {
         pinned -> Gold.copy(alpha = 0.42f)
         channel.isLive -> Coral.copy(alpha = 0.30f)
@@ -931,7 +1002,7 @@ private fun ChannelStripCard(
                     if (subtitle.isNotBlank()) {
                         Label(subtitle, 11, Muted, modifier = Modifier.weight(1f, fill = false))
                     }
-                    QualityBadgePill(bestQuality)
+                    QualityBadgePill(channel.bestQualityLabel)
                 }
             }
         }

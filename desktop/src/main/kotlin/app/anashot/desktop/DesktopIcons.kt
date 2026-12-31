@@ -175,4 +175,27 @@ internal object DesktopIcons {
             }
         }
     }
+
+    val Explore: ImageVector by lazy {
+        vec("Explore") {
+            path(stroke = SolidColor(Color.Black), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(12f, 3f)
+                curveTo(17f, 3f, 21f, 7f, 21f, 12f)
+                curveTo(21f, 17f, 17f, 21f, 12f, 21f)
+                curveTo(7f, 21f, 3f, 17f, 3f, 12f)
+                curveTo(3f, 7f, 7f, 3f, 12f, 3f)
+            }
+            path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(16.2f, 7.8f); lineTo(14.1f, 14.1f); lineTo(7.8f, 16.2f); lineTo(9.9f, 9.9f); close()
+            }
+        }
+    }
+
+    val ArrowBack: ImageVector by lazy {
+        vec("ArrowBack") {
+            path(stroke = SolidColor(Color.Black), strokeLineWidth = 2.2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(15f, 6f); lineTo(9f, 12f); lineTo(15f, 18f)
+            }
+        }
+    }
 }
